@@ -56,10 +56,13 @@ impl Axes {
         self.horizontal + 1
     }
 
-    /// Whether the coordinates fit in a diagram of the dimension.
+    /// The most coordinates that are exploded to draw a pair (the mesh grows with each).
+    pub const MAX_EXPLICIT: usize = 5;
+
+    /// Whether the coordinates are in a diagram of the dimension and can be drawn.
     #[must_use]
     pub const fn fits(self, dimension: usize) -> bool {
-        self.horizontal < dimension
+        self.horizontal < dimension && self.explicit() <= Self::MAX_EXPLICIT
     }
 
     /// Where the coordinate (the level of explosion) `level` is in the key of a point of the

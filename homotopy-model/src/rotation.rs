@@ -6,16 +6,18 @@
 //! *pinned* and the wheel (with Ctrl held, over the diagram) moves the other: it steps through
 //! every other coordinate, and past the last it comes round to the first, passing the highest
 //! dimension, the pin not changing while the key is held. When the key is let go
-//! ([`Rotation::released`]) the coordinate that was scrolled to becomes the pinned one, so the next
-//! turn of the wheel moves what was pinned, and every pair can be reached by alternating.
+//! ([`Rotation::released`]) the higher dimension of the two shown becomes the pinned one (if the
+//! scrolled one is higher it takes over the pin, otherwise the pin stays): the pin is always the
+//! higher dimension, but is only updated on release.
 //!
 //! This is a part of the view (as the number of dimensions shown is), not of the project: it is
 //! not a step of the history and does not change what undo does.
 
 use homotopy_core::{Axes, Direction};
+use serde::{Deserialize, Serialize};
 
 /// The pair of coordinates shown and which of them is pinned.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Rotation {
     pub axes: Axes,
     /// The coordinate that the wheel does not move: one of the two of `axes`.
@@ -66,7 +68,9 @@ impl Rotation {
     /// Unchanged if there is nothing to step through (fewer than three coordinates).
     #[must_use]
     pub fn step(self, dimension: usize, direction: Direction) -> Self {
-        let others: Vec<usize> = (0..dimension).filter(|&k| k != self.pinned).collect();
+        let others: Vec<usize> = (0..dimension)
+            .filter(|&k| Axes::new(self.pinned, k).is_some_and(|axes| axes.fits(dimension)))
+            .collect();
         let Some(at) = others.iter().position(|&k| k == self.scrolled()) else {
             return self;
         };
@@ -80,12 +84,13 @@ impl Rotation {
         Self::new(self.pinned, others[next]).unwrap_or(self)
     }
 
-    /// The rotation once the key is let go: the coordinate that was scrolled to is pinned.
+    /// The rotation once the key is let go: the higher dimension of the two (the lower
+    /// coordinate, which is the vertical one) is the pinned one.
     #[must_use]
     pub const fn released(self) -> Self {
         Self {
             axes: self.axes,
-            pinned: self.scrolled(),
+            pinned: self.axes.vertical,
         }
     }
 
@@ -139,28 +144,37 @@ mod tests {
     }
 
     #[test]
-    fn letting_go_pins_what_was_scrolled_to_so_that_every_pair_is_reachable() {
-        let n = 4;
-        let mut reached = std::collections::BTreeSet::new();
+    fn letting_go_pins_the_higher_dimension_of_the_two() {
+        // Scrolled to a lower dimension (higher coordinate): the pin stays.
+        let held = Rotation::HOME.step(4, Direction::Forward);
+        assert_eq!(held.pinned, 0, "held: the pin does not move");
+        assert_eq!(held.released().pinned, 0);
+        // Scrolled to a higher dimension: it is pinned once let go.
+        let held = Rotation::new(2, 3).unwrap().step(4, Direction::Forward);
+        assert_eq!(held.axes, Axes::new(0, 2).unwrap());
+        assert_eq!(held.pinned, 2);
+        assert_eq!(held.released().pinned, 0);
+        // The pin is always the higher dimension, so with the highest dimension pinned to begin
+        // with only the pairs that have it can be reached by the wheel (a pair without it
+        // can be set directly, with `Rotation::new`).
+        let n = 5;
         let mut pairs = std::collections::BTreeSet::new();
+        let mut seen = std::collections::BTreeSet::new();
         let mut frontier = vec![Rotation::HOME];
-        // Alternating scrolling and letting go reaches every pair.
         while let Some(rotation) = frontier.pop() {
             let pair = (rotation.axes.vertical, rotation.axes.horizontal);
-            if !reached.insert((pair, rotation.pinned)) {
+            if !seen.insert((pair, rotation.pinned)) {
                 continue;
             }
             pairs.insert(pair);
-            let scrolled = rotation.step(n, Direction::Forward);
-            frontier.push(scrolled.released());
-            frontier.push(scrolled);
+            for direction in [Direction::Forward, Direction::Backward] {
+                let held = rotation.step(n, direction);
+                frontier.push(held);
+                frontier.push(held.released());
+            }
         }
-        assert_eq!(pairs.len(), n * (n - 1) / 2);
-        // From the usual view the wheel goes to coordinate 2, which letting go pins.
-        let released = Rotation::HOME.step(4, Direction::Forward).released();
-        assert_eq!(released.pinned, 2);
-        assert_eq!(released.scrolled(), 0);
-        assert_eq!(released.axes, Axes::new(0, 2).unwrap());
+        assert_eq!(pairs.len(), n - 1);
+        assert!(pairs.iter().all(|&(vertical, _)| vertical == 0));
     }
 
     #[test]

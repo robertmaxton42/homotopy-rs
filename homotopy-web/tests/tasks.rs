@@ -1508,3 +1508,43 @@ fn a_click_on_a_cell_with_no_definition_that_attaches_goes_on_to_a_search_that_l
     }
     assert!(found_one, "an example has a cell to click on");
 }
+
+#[test]
+fn turning_the_view_is_shown_not_done_to_the_project() {
+    use homotopy_core::Axes;
+    use homotopy_model::rotation::Rotation;
+
+    // A 3-dimensional workspace: the associator's last action leaves one.
+    let actions = recorded_actions(ASSOCIATOR);
+    let mut state = state_before(&actions, actions.len());
+    let (dimension, steps) = {
+        let ws = state.proof().workspace.as_ref().unwrap();
+        (ws.visible_dimension(), state.history.get_actions().len())
+    };
+    assert!(dimension >= 3, "the associator is a 3-diagram");
+    assert!(Action::SetRotation(None).allowed_while_busy());
+
+    let before = summary(&state);
+    let turned = Rotation::new(0, 2).unwrap();
+    let started = state.start(Action::SetRotation(Some(turned))).unwrap();
+    assert!(matches!(started, Started::Done(false)));
+    let ws = state.proof().workspace.as_ref().unwrap();
+    assert_eq!(ws.axes(), Some(Axes::new(0, 2).unwrap()));
+    // No step of the history, and nothing else of the project changed.
+    assert_eq!(state.history.get_actions().len(), steps);
+    assert_eq!(summary(&state).0, before.0);
+
+    // Slicing puts the view back, as the coordinates are those of the diagram that is shown.
+    state
+        .update(Action::Proof(proof::Action::DescendSlice(
+            Boundary::Source.into(),
+        )))
+        .unwrap();
+    assert_eq!(state.proof().workspace.as_ref().unwrap().axes(), None);
+
+    // So does a rotation that the diagram has no coordinates for.
+    state
+        .start(Action::SetRotation(Some(Rotation::new(0, 5).unwrap())))
+        .unwrap();
+    assert_eq!(state.proof().workspace.as_ref().unwrap().axes(), None);
+}

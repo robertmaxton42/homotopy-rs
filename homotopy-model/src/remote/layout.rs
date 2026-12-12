@@ -13,11 +13,12 @@ use homotopy_core::{
     common::{Boundary, Generator, Height, Orientation, SliceIndex},
     layout::Layout,
     serialize::{Key, Store},
-    Diagram, Diagram0,
+    Axes, Diagram, Diagram0,
 };
 use homotopy_graphics::{
     geom::{CubicalGeometry, CurveData, VertData},
     parity::Parity,
+    svg::pair::{pair_picture, PairPicture},
 };
 use instant::Instant;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,9 @@ use ultraviolet::Vec4;
 
 /// The most dimensions that are laid out (those of a four-dimensional view).
 const MAX_DIMENSION: usize = 4;
+
+/// The most coordinates that the picture along two coordinates is made from.
+const MAX_PICTURE_DIMENSION: usize = 5;
 
 /// What is asked for.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +38,12 @@ enum What {
     /// animated.
     Geometry {
         animated: bool,
+    },
+    /// The whole 2D picture of the diagram along two of its coordinates (`dimension` is how many
+    /// coordinates that needs: up to the horizontal one, and the vertical is given here). The
+    /// layout, mesh and projection are all made there, and what comes back is the elements.
+    Picture {
+        vertical: u8,
     },
 }
 
@@ -51,6 +61,7 @@ struct Request {
 const FAILED: u8 = 0;
 const LAYOUT: u8 = 1;
 const GEOMETRY: u8 = 2;
+const PICTURE: u8 = 3;
 
 const GARBLED: &str = "the answer was garbled";
 
@@ -397,6 +408,19 @@ fn compute_geometry<const N: usize>(diagram: &Diagram, animated: bool) -> Vec<u8
     }
 }
 
+fn compute_picture(diagram: &Diagram, axes: Axes) -> Vec<u8> {
+    let started = Instant::now();
+    match pair_picture(diagram, axes) {
+        Ok(picture) => {
+            let mut out = vec![PICTURE];
+            out.extend_from_slice(&(started.elapsed().as_secs_f64() * 1000.0).to_le_bytes());
+            out.extend_from_slice(&picture.to_bytes());
+            out
+        }
+        Err(error) => failed(&format!("cannot make the picture: {error:?}")),
+    }
+}
+
 // The side that asks.
 
 fn request(diagram: &Diagram, dimension: usize, what: What, delay_ms: u32) -> Vec<u8> {
@@ -426,6 +450,29 @@ pub fn request_geometry<const N: usize>(
     delay_ms: u32,
 ) -> Vec<u8> {
     request(diagram, N, What::Geometry { animated }, delay_ms)
+}
+
+/// The bytes that ask for the 2D picture of the diagram along `axes` (see
+/// [`homotopy_graphics::svg::pair`]).
+#[must_use]
+pub fn request_picture(diagram: &Diagram, axes: Axes, delay_ms: u32) -> Vec<u8> {
+    request(
+        diagram,
+        axes.horizontal + 1,
+        What::Picture {
+            vertical: axes.vertical as u8,
+        },
+        delay_ms,
+    )
+}
+
+/// Makes sense of the answer to a request for a picture, returning it and how long it took to
+/// make where it was made, in milliseconds.
+pub fn response_picture(bytes: &[u8]) -> Result<(PairPicture, f64), String> {
+    let mut input = answer(bytes, PICTURE)?;
+    let worked_ms = input.f64().ok_or_else(|| GARBLED.to_owned())?;
+    let picture = PairPicture::from_bytes(input.0).ok_or_else(|| GARBLED.to_owned())?;
+    Ok((picture, worked_ms))
 }
 
 fn answer(bytes: &[u8], kind: u8) -> Result<Reader<'_>, String> {
@@ -468,6 +515,17 @@ pub fn run(request: &[u8], pause: &mut dyn FnMut(u32)) -> Vec<u8> {
             Some(diagram) => {
                 pause(delay_ms);
                 match (usize::from(dimension), what) {
+                    (n, What::Picture { vertical }) if n <= MAX_PICTURE_DIMENSION => {
+                        match Axes::new(usize::from(vertical), n.wrapping_sub(1)) {
+                            Some(axes) if axes.vertical < axes.horizontal => {
+                                compute_picture(&diagram, axes)
+                            }
+                            _ => failed("these are not two coordinates"),
+                        }
+                    }
+                    (n, What::Picture { .. }) => failed(&format!(
+                        "{n} is more than {MAX_PICTURE_DIMENSION} dimensions for a picture"
+                    )),
                     (0, What::Layout) => compute_layout::<0>(&diagram),
                     (1, What::Layout) => compute_layout::<1>(&diagram),
                     (2, What::Layout) => compute_layout::<2>(&diagram),

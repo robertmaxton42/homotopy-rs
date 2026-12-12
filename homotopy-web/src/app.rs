@@ -52,7 +52,9 @@ mod image_export;
 mod info;
 mod keybindings;
 mod mouse_buttons;
+mod pair_svg;
 mod project;
+mod rotation_gesture;
 pub mod settings;
 mod sidebar;
 mod signature;
@@ -113,6 +115,10 @@ pub enum Message {
     /// Draw the options that a search found since the list was last drawn (see
     /// [`OPTIONS_DRAW_INTERVAL`]).
     DrawOptions,
+    /// Ctrl + wheel over the diagram: turn the cut one step (see [`rotation_gesture`]).
+    Rotate(homotopy_core::Direction),
+    /// Ctrl was let go (or the window lost the focus): pin the higher dimension.
+    RotationReleased,
 }
 
 /// A task that the worker is doing.
@@ -193,6 +199,10 @@ pub struct App {
     /// [`Message::DrawOptions`] is on its way for what came since.
     options_drawn: Option<Instant>,
     options_draw_pending: bool,
+    /// Ctrl + wheel turns the cut through the diagram.
+    gesture: rotation_gesture::Gesture,
+    /// Whether the wheel has turned the cut since Ctrl was last let go.
+    rotating: bool,
 }
 
 impl Component for App {
@@ -260,6 +270,8 @@ impl Component for App {
             inference_setting,
             options_drawn: None,
             options_draw_pending: false,
+            gesture: rotation_gesture::Gesture::install(ctx.link()),
+            rotating: false,
             state,
             job: None,
             next_job: 0,
@@ -285,6 +297,14 @@ impl Component for App {
         // The interval for drawing the options of a search again is from here: the page has had
         // that long to respond to input since the last drawing was done, however long it took.
         self.options_drawn = Some(Instant::now());
+        // The wheel turns the cut only where there are coordinates to turn.
+        self.gesture.set_available(
+            self.state
+                .proof()
+                .workspace
+                .as_ref()
+                .is_some_and(|ws| ws.view.dimension() == 2 && ws.visible_dimension() >= 3),
+        );
     }
 
     fn view(&self, ctx: &Context<Self>) -> Html {
@@ -336,6 +356,28 @@ impl App {
                 }
             },
             Message::Cancel => self.cancel(),
+            Message::Rotate(direction) => {
+                let Some(ws) = self.state.proof().workspace.as_ref() else {
+                    return false;
+                };
+                let dimension = ws.visible_dimension();
+                if ws.view.dimension() != 2 || dimension < 3 {
+                    return false;
+                }
+                let turned = ws.view.rotation().step(dimension, direction);
+                self.rotating = true;
+                self.dispatch(ctx, model::Action::SetRotation(turned.kept()))
+            }
+            Message::RotationReleased => {
+                if !std::mem::take(&mut self.rotating) {
+                    return false;
+                }
+                let Some(ws) = self.state.proof().workspace.as_ref() else {
+                    return false;
+                };
+                let released = ws.view.rotation().released();
+                self.dispatch(ctx, model::Action::SetRotation(released.kept()))
+            }
             Message::StartWorker => {
                 self.worker.ensure();
                 crate::layout::start();

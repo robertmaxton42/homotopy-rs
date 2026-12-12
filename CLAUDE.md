@@ -1164,6 +1164,88 @@ and check it with the debug hooks below.
   the inference dimension, the contraction step) also take effect on `input`, the 3D ones on `change` only
   (each change rebuilds geometry or the renderer). Ids are `help-<slug>` and `setting-<slug>`.
 
+## Rotating the cut: other pairs of dimensions in the 2D view
+
+User request: see every pair of dimensions, not only the top two, with Ctrl+wheel over the diagram
+(the pinned one stays, the other scrolls and wraps round; the picture keeps the canonical orientation:
+the higher dimension is vertical). Files: `homotopy-core/src/axes.rs` (`Axes`, the permutation),
+`homotopy-graphics/src/svg/pair.rs` (`PairPicture`), `homotopy-model/src/rotation.rs` (`Rotation`, the
+wheel's stepping), `homotopy-web/src/app/pair_svg.rs` (the view), `app/rotation_gesture.rs` (the wheel
+and Ctrl), `homotopy-model/tests/axes.rs`.
+
+- **What a pair means.** Coordinate `k` of an `n`-diagram is the `k`-th zigzag from the outside, dimension
+  `n - k`. A pair `(a, b)`, `a < b`, puts coordinate `a` (the higher dimension) on the vertical axis and `b` on
+  the horizontal one, whichever was chosen first. The others are *projected*: those after `b` are in the fibre
+  of each point, exactly as the usual view treats the coordinates after the second (depth, region colour is the
+  fibre's greatest cell); those before `b` that are not `a` (outside `a`, or between) are **layers**: a point of
+  the picture is there once for each singular height of them. Layers are ordered by the lexicographic order
+  of their singular heights (outermost coordinate first), lowest nearest (as a lower `z` is nearer in the usual
+  view). Surfaces of all layers are drawn far to near, so the nearest covers the others where it is; then the
+  wires and vertices of all layers, far to near, fainter the farther (`opacity`, `data-layer`): they show
+  through. So this is a view of the *front sheet* along the projected outer coordinates with the others as an
+  x-ray, not a slice: nothing is fixed at a height. Layers use singular heights only (regular heights and
+  boundary faces are not drawn; a coordinate with no singular height at all, an identity slice, leaves a hole).
+  The default pair is the usual view: `the_default_pair_is_todays_view` checks that the elements are the same.
+- **Why not a transposed diagram** (option b). Swapping two coordinates of a diagram (the interchange of its
+  zigzags) rotates cells: the source and target of a cell would be turned a quarter, which is a different cell
+  (its mate or dual) and exists only for invertible or adjoint generators; for a general signature the result is
+  not a diagram. Cutting out a slice (option c) is not a rotation. So the picture is of the same cells seen from
+  another direction (option a): the exploded mesh of all the coordinates up to `b`, projected to the plane.
+- **How (core).** `Mesh`, `make_complex`, `Depths` and `Projection` take a permutation (`new_with`,
+  `make_complex_with`; `Axes::permutation`): the explosion order is unchanged but the coordinate exploded at level
+  `l` is stored at `permutation[l]` in the keys, so the pair shown is at key positions 0 and 1 and the rest after
+  them. `Layout<N>::permuted` does the same to a layout (so the plain layout of `N = b + 1` coordinates is what is
+  made, cached, and sent by the worker; the axes only choose positions). `project_2d` takes the last two
+  entries of the position for `N > 2` (the horizontal, then the vertical). All the renderer's assumptions about
+  "coordinate 0 is vertical, 1 is horizontal" are then true of the keys, so `build_placed` is used unchanged, once
+  per layer. `Projection` takes the inputs and outputs of a point from the edges along the vertical coordinate.
+  Sheets (fans, echoes, veil, shading, highlighting) are not made for these views.
+- **Where it runs.** The whole picture (layout, mesh, projection, elements) is made in the layout worker
+  (`What::Picture { vertical }` in `homotopy_model::remote::layout`, `request_picture`/`response_picture`; the
+  elements are plain bytes, `PairPicture::to_bytes`), so that the page only reads paths. The wire needs the
+  vertical coordinate and `dimension = b + 1`, up to 5 coordinates (`MAX_PICTURE_DIMENSION`). `layout::ask_picture`
+  does it on the page if the diagram weighs no more than `IN_PAGE_PICTURE_WEIGHT` (30), or no worker is ready, and
+  else shows the previous picture dimmed with the "Laying out..." note. Cost (native release, the 5-dimensional
+  workspace of the tangent categories project, 124 to 258 elements): pairs needing 2 or 3 coordinates 20ms, 4
+  coordinates 125ms, 5 coordinates 0.8s, with up to 79 layers; examples in the debug build: 1 to 590ms natively (a
+  4-cell, 27 layers), 25 to 200ms on the page in the wasm debug build for the small diagrams. Not a job (nobody
+  asked for it, nothing to cancel), like the layouts.
+- **State.** `View::rotation: Option<Rotation>` (`#[serde(skip)]`: not in files), `Workspace::axes()` is the pair
+  when it is not the default. `Action::SetRotation(Option<Rotation>)` is *view only*: `State::start` applies it with
+  `History::amend` and returns `Done(false)`, like opening a folder (no history step, no undo, allowed while a
+  task runs). Each snapshot has its own view, so undo goes back to the view of that step. The rotation is dropped
+  when the view is not 2D, when the diagram no longer has the coordinates, and on any slice (`DescendSlice`,
+  `AscendSlice`): the coordinates are those of the visible diagram.
+- **The wheel.** `rotation_gesture.rs`: a non-passive capture-phase `wheel` listener on the window, only for Ctrl
+  over `.panzoom` and only when the view is 2D with 3 or more dimensions visible (otherwise Ctrl+wheel is the
+  browser's page zoom); it cancels the event, so neither the page zooms nor the panzoom turns it into a change of
+  slice. A trackpad pinch is a Ctrl+wheel to the browser and so also turns the cut. Steps accumulate 50 pixels of
+  `deltaY`. Plain wheel is still the slice, Alt+wheel and the buttons are still the zoom (nothing changed for them).
+  `Rotation::step`: the scrolled coordinate goes to the next of *all coordinates but the pinned one* (wheel down is
+  the next coordinate, a lower dimension), round the end, so it passes the top dimension when that is not pinned
+  and the pin never changes while Ctrl is held. **Release** (`keyup` of Control, or the window losing focus):
+  the pin becomes the higher dimension of the two shown (user: "the higher dimension is always the pinned one, but
+  don't update until ctrl is released"). Consequence to check with the user: from the usual view the pin is the top
+  dimension, so the wheel only ever reaches the pairs that contain the top dimension `(0, k)`; the other pairs
+  are shown with `Rotation::new` (debug hook `{"Rotate": [pinned, scrolled]}`) but have no way in from the keyboard.
+- **Display.** `PathControl` draws `V` for the coordinates shown and `P` for those projected, wherever they are,
+  and a note "x: dim 3 . y: dim 5 (pin)" naming the dimension on each axis with the pinned one marked, whenever the view
+  is turned (including the usual pair with the pin moved).
+- **Interaction.** View only: the diagram does not take clicks, drags, drops or hover (a point of this picture
+  is not a point that the model's actions understand), the slice buttons are hidden, and the workspace says "View only
+  in this orientation: rotate back to the top two dimensions to edit". The SVG export takes the picture (same id).
+- **Tests.** `homotopy-model/tests/axes.rs` (every pair of every example diagram draws; the default pair equals
+  today's elements; a 3-cell seen along coordinates 1 and 2 is its slice: same wires, vertices and cells; layers; the
+  picture as bytes; the worker's picture equals the page's; the cost on a fixture with
+  `HOMOTOPY_TANGENT_FIXTURE`, ignored), `rotation::tests`, `homotopy-web/tests/tasks.rs`
+  (`turning_the_view_is_shown_not_done_to_the_project`). Browser (debug build): Ctrl+wheel over a 3D and a 4D
+  example cycles the pairs, `__homotopy.state().rotation` is `[vertical, horizontal, pinned]`.
+- **Gaps.** No hover, tooltips, clicks or homotopies; no sheets cues; no 3D; pairs without the top dimension
+  not reachable with the wheel (above); more than 5 coordinates exploded is not drawn (`Axes::MAX_EXPLICIT`: in diagrams of 6 or more
+  dimensions the pairs with the horizontal coordinate 5 or more are skipped by the wheel and refused by `fits`);
+  layers are by height, not by true depth, so the order between layers of different outer slices is a
+  convention; picture ids and the `Laying out...` note are shared with the other view.
+
 ## Policy: heuristics
 
 False negatives are acceptable: a useful heuristic may miss solutions. But a heuristic must never

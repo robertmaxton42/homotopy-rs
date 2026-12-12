@@ -238,6 +238,59 @@ fn layouts_of_other_pairs_are_the_layout_of_their_first_coordinates() {
 }
 
 #[test]
+fn a_picture_survives_being_bytes() {
+    for (name, json) in EXAMPLES {
+        for (diagram, _) in diagrams_of(json) {
+            if diagram.dimension() < 2 {
+                continue;
+            }
+            for axes in pairs(diagram.dimension()).into_iter().take(4) {
+                let picture = pair_picture(&diagram, axes).unwrap();
+                let there = PairPicture::from_bytes(&picture.to_bytes())
+                    .unwrap_or_else(|| panic!("{name}: {axes:?} did not come back"));
+                assert_eq!(
+                    (there.axes, there.size, there.layers),
+                    (axes, picture.size, picture.layers)
+                );
+                let describe = |p: &PairPicture| {
+                    p.elements
+                        .iter()
+                        .map(|e| (e.layer, describe(&e.element)))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(describe(&there), describe(&picture), "{name}: {axes:?}");
+                // Garbage is not a picture.
+                let bytes = picture.to_bytes();
+                assert!(PairPicture::from_bytes(&bytes[..bytes.len() - 1]).is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn the_layout_worker_makes_the_picture_that_is_made_here() {
+    use homotopy_model::remote::layout;
+    for (name, json) in EXAMPLES {
+        for (diagram, _) in diagrams_of(json) {
+            if diagram.dimension() < 2 {
+                continue;
+            }
+            for axes in pairs(diagram.dimension()).into_iter().take(4) {
+                let here = pair_picture(&diagram, axes).unwrap();
+                let request = layout::request_picture(&diagram, axes, 3);
+                let mut pauses = vec![];
+                let response = layout::run(&request, &mut |ms| pauses.push(ms));
+                assert_eq!(pauses, vec![3]);
+                let (there, _) = layout::response_picture(&response).unwrap();
+                assert_eq!(there.to_bytes(), here.to_bytes(), "{name}: {axes:?}");
+                // Not the answer to another question.
+                assert!(layout::response_layout::<2>(&response).is_err());
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore]
 fn survey() {
     for (name, json) in EXAMPLES {
@@ -266,5 +319,30 @@ fn survey() {
                 );
             }
         }
+    }
+}
+
+/// Times the pictures of the workspace of a large project: `HOMOTOPY_TANGENT_FIXTURE=<.hom>`.
+#[test]
+#[ignore]
+fn the_cost_of_every_pair_on_a_large_project() {
+    let Ok(path) = std::env::var("HOMOTOPY_TANGENT_FIXTURE") else {
+        return;
+    };
+    let data = std::fs::read(path).unwrap();
+    let ((_signature, workspace), _) = homotopy_model::serialize::deserialize(&data).unwrap();
+    let diagram = workspace.unwrap().visible_diagram();
+    println!("dimension {}", diagram.dimension());
+    for axes in pairs(diagram.dimension()) {
+        let started = std::time::Instant::now();
+        let picture = pair_picture(&diagram, axes).unwrap();
+        println!(
+            "{}-{}: {} layers, {} elements, {}ms",
+            axes.vertical,
+            axes.horizontal,
+            picture.layers,
+            picture.elements.len(),
+            started.elapsed().as_millis()
+        );
     }
 }
