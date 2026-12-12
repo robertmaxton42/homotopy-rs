@@ -141,6 +141,21 @@ what it can off the diagram itself:
   inverses of invertible ones), including identities, with the right source and target; for
   one of a higher dimension than the diagram, the cells that instances in the diagram were made with.
 
+- **Replacements used before** (a heuristic, on by default; *Heuristic: try replacements used in
+  existing instances first* in the settings). Some placeholders are mentioned by nothing a schema
+  attaches along: `σ[η̇]` is about the functors `Ḟ` and `Ġ`, and depends on the transformation `η̇`
+  only because it is listed as a dependency, so nothing in the diagram says which `η̇` is meant. For
+  such a placeholder the search tries first the replacements it has in the instances that already
+  exist in the signature: those of the schema itself (`σ[T/Ḟ, 1/Ġ, p/η̇]` gives `p`), then those
+  of other schemas that have the placeholder, in the order of the signature, without repeats and
+  at most 8. They are only candidates: each is checked to fit the placeholder's type, and every
+  instance made with them is checked and attached like any other, so no invalid instance is
+  offered. It can miss (a replacement nobody used before is not tried) and it can find what the
+  search of the diagram's cells does not reach. An option that has a replacement found this way and
+  not by the search of the cells says *(replacement used before)* in its label, and is listed after
+  the instances found by searching and before those found by reading the diagram. With the setting
+  off the search is as it was.
+
 Placeholders are solved from the lowest dimension up, so a placeholder's type is known when it
 is solved. If a schema depends on another generator that mentions a placeholder, the instance
 of that generator must already exist for the schema to match: it occurs in the diagram you

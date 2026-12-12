@@ -30,10 +30,21 @@ fn run_job(mut job: AttachOptionsJob) -> homotopy_model::proof::AttachOutcome {
     }
 }
 
+/// The limits of the sweeps: `reuse` is off, since an instance that exists is the very thing the
+/// replacements would be taken from, so that it is trivially found (see
+/// [`known_gaps_and_the_replacements_that_existing_instances_were_made_with`]).
 fn capped(ms: u32) -> InferenceLimits {
     InferenceLimits {
         generator_ms: ms,
+        reuse: false,
         ..InferenceLimits::default()
+    }
+}
+
+fn reusing(ms: u32) -> InferenceLimits {
+    InferenceLimits {
+        reuse: true,
+        ..capped(ms)
     }
 }
 
@@ -186,6 +197,129 @@ fn existing_instances_are_inferred() {
 /// of the transformations there are is meant; and `−₍₂₎ congr` has placeholders (`ι₁`, `ι₂`, `ḣ`)
 /// that only the instance made by hand says anything about.
 const KNOWN_GAPS: [usize; 4] = [29, 38, 47, 97];
+
+/// What reusing the replacements of existing instances does for [`KNOWN_GAPS`], per schema: for
+/// each instance made by hand that attaches at a point, whether it is inferred
+///
+/// * without reusing (what [`existing_instances_are_inferred`] checks: the known gaps are missed),
+/// * with reusing, the instance itself being there to be taken from (trivially found: it only
+///   shows that the replacements are offered and that nothing is lost), and
+/// * with reusing, the instance left out of the signature, so that the replacement has to come
+///   from the *other* instances of the schema or of schemas with the placeholder (the honest
+///   measure: `ζ[p]` from `σ[T/Ḟ, 1/Ġ, p/η̇]`, and the like).
+///
+/// Prints a table, and lists the gaps that now pass (every instance of the schema found in the
+/// last mode). Asserts only that reusing loses nothing (what is found without it is found with it).
+/// `SWEEP_MS` (default 5 s) is the time for a generator; `SWEEP_NO_LEAVE_ONE_OUT=1` skips the last
+/// mode (a signature with the instance removed is made for each instance).
+#[test]
+fn known_gaps_and_the_replacements_that_existing_instances_were_made_with() {
+    let Some(state) = fixture() else { return };
+    let limit: u32 = var("SWEEP_MS").unwrap_or(5_000);
+    let interior = std::env::var("SWEEP_INTERIOR").is_ok();
+    let leave_out = std::env::var("SWEEP_NO_LEAVE_ONE_OUT").is_err();
+    // Per schema: (instances checked, found without reusing, with, with the instance left out).
+    let mut table: std::collections::BTreeMap<usize, [usize; 4]> =
+        std::collections::BTreeMap::new();
+    let mut lost = 0;
+    let found_in = |out: &homotopy_model::proof::AttachOutcome,
+                    subst: &[(Generator, Diagram)],
+                    inverse: bool,
+                    embedding: &[usize]| {
+        out.options.iter().any(|o| {
+            o.substitution.as_ref().is_some_and(|x| sig_eq(x, subst))
+                && o.inverse == inverse
+                && o.embedding.iter().copied().collect::<Vec<_>>() == embedding
+        })
+    };
+    let instances: Vec<_> = state
+        .signature
+        .iter()
+        .filter(|i| {
+            i.instance
+                .as_ref()
+                .is_some_and(|made| KNOWN_GAPS.contains(&made.schema.id))
+        })
+        .collect();
+    for point in all_points(&state, interior) {
+        for info in &instances {
+            let made = info.instance.as_ref().unwrap();
+            let Diagram::DiagramN(d) = &info.diagram else {
+                continue;
+            };
+            // Where the instance itself attaches (found by matching the generator).
+            let Ok(job) =
+                AttachOptionsJob::new(&state, &point, false, capped(2_000), Some(info.generator))
+            else {
+                continue;
+            };
+            let out = run_job(job);
+            for o in &out.options {
+                if o.substitution.is_some() || o.reflection {
+                    continue;
+                }
+                let inverse = if o.diagram == *d {
+                    false
+                } else if o.diagram == d.inverse() {
+                    true
+                } else {
+                    continue;
+                };
+                let embedding: Vec<usize> = o.embedding.iter().copied().collect();
+                let search = |state: &homotopy_model::history::Proof, limits| {
+                    run_job(
+                        AttachOptionsJob::new(state, &point, false, limits, Some(made.schema))
+                            .unwrap(),
+                    )
+                };
+                let without = found_in(
+                    &search(&state, capped(limit)),
+                    &made.substitution,
+                    inverse,
+                    &embedding,
+                );
+                let with = found_in(
+                    &search(&state, reusing(limit)),
+                    &made.substitution,
+                    inverse,
+                    &embedding,
+                );
+                let left_out = leave_out && {
+                    let mut other = state.clone();
+                    other.signature.remove(info.generator);
+                    found_in(
+                        &search(&other, reusing(limit)),
+                        &made.substitution,
+                        inverse,
+                        &embedding,
+                    )
+                };
+                let row = table.entry(made.schema.id).or_default();
+                row[0] += 1;
+                row[1] += usize::from(without);
+                row[2] += usize::from(with);
+                row[3] += usize::from(left_out);
+                lost += usize::from(without && !with);
+                println!(
+                    "{point:?} {} (schema {}): without {without}, with {with}, left out {left_out}",
+                    info.name, made.schema.id
+                );
+            }
+        }
+    }
+    println!("schema: [checked, without reusing, reusing, reusing with the instance left out]");
+    for (schema, row) in &table {
+        println!(
+            "  {schema}: {row:?}{}",
+            if leave_out && row[3] == row[0] {
+                "  NOW PASSES"
+            } else {
+                ""
+            }
+        );
+    }
+    assert_eq!(lost, 0, "reusing replacements must not lose instances");
+}
 
 /// How many options a click on the whole workspace has, by what they are.
 #[test]

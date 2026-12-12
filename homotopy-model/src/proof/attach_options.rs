@@ -145,6 +145,8 @@ pub fn can_attach(
 /// take, not on the whole search: a search that has more generators to look at takes longer, which
 /// is understood, but a generator that has no end to it must not make the rest wait. There is no
 /// limit on the whole search; `Esc` ends it as any job.
+// A set of independent switches.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InferenceLimits {
     /// Whether to infer instances at all. If not, schemas are not offered for attaching, but
@@ -175,6 +177,16 @@ pub struct InferenceLimits {
     /// a test switches it off to compare with the search as it was.
     #[serde(default = "seeding_by_default")]
     pub seeding: bool,
+    /// A heuristic, on by default: for a placeholder of a schema that nothing it is attached
+    /// along mentions, try first what existing instances were made with (see
+    /// [`Signature::infer_instances`]). It can offer instances that the search of the diagram's
+    /// cells would not reach, never an invalid one; options found that way say so in their label.
+    #[serde(default = "reuse_by_default")]
+    pub reuse: bool,
+}
+
+const fn reuse_by_default() -> bool {
+    true
 }
 
 const fn seeding_by_default() -> bool {
@@ -205,6 +217,7 @@ impl InferenceLimits {
         max_dimension: 7,
         narrow_to_sheet: false,
         seeding: true,
+        reuse: true,
     };
 
     /// No limits at all: what the search did before there were any.
@@ -214,6 +227,7 @@ impl InferenceLimits {
         max_dimension: u32::MAX,
         narrow_to_sheet: false,
         seeding: true,
+        reuse: true,
     };
 
     /// How long one generator may take, if there is a limit.
@@ -1067,6 +1081,7 @@ impl AttachOptionsJob {
                 self.boundary,
                 &self.point,
                 self.limits.seeding,
+                self.limits.reuse,
             )
             .map(|search| Inferring {
                 generator: index,
@@ -1136,12 +1151,17 @@ impl AttachOptionsJob {
                     label: Some({
                         let description =
                             self.signature.describe_substitution(&inferred.substitution);
-                        if inferred.inverse {
+                        let label = if inferred.inverse {
                             Structure::InverseInstance(description)
                         } else {
                             Structure::Instance(description)
                         }
-                        .label(&info.name)
+                        .label(&info.name);
+                        if inferred.reused {
+                            format!("{label} (replacement used before)")
+                        } else {
+                            label
+                        }
                     }),
                     diagram: inferred.diagram,
                     boundary_path: self.boundary_path,

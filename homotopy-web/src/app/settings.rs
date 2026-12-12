@@ -33,6 +33,8 @@ declare_settings! {
         infer_max_dimension: u32 = 7,
         // A heuristic: only look for instances among the cells near the chosen sheet.
         infer_narrow_to_sheet: bool = false,
+        // A heuristic: try first the replacements that existing instances were made with.
+        infer_reuse: bool = true,
         // Set for the session after searches ran out of time, not part of the kept settings.
         infer_suspended: bool = false,
 
@@ -205,6 +207,14 @@ impl Component for SettingsView {
                         )
                     }
                     {
+                        Self::view_checkbox_with_help(
+                            "Heuristic: try replacements used in existing instances first",
+                            REUSE_HELP,
+                            AppSettings::get_infer_reuse(),
+                            AppSettings::set_infer_reuse,
+                        )
+                    }
+                    {
                         Self::view_slider_with(
                             "Contraction step",
                             None,
@@ -367,6 +377,7 @@ const DEFINITIONS_HELP: &str = "A heuristic. Clicking a cell first offers its de
 const INFER_HELP: &str = "Searching for attachments also looks for replacements of placeholders that make a schema attach, which can take long in high dimensions. Off: only cells that need no replacements are offered.";
 const GENERATOR_BUDGET_HELP: &str = "The time one generator may take in a search for attachments: matching it, its inverse and reflections and, for a schema, inferring instances. Then the search keeps what it found and moves on (Esc ends the whole search). A search for one generator dragged onto the diagram has no limit.";
 const INFER_DIMENSION_HELP: &str = "Diagrams of a higher dimension than this are not searched for instances. The right end of the slider means no limit.";
+const REUSE_HELP: &str = "A heuristic. For a placeholder that nothing in the diagram mentions, the replacements it has in existing instances of the schema are tried first (marked \"replacement used before\"). It can find instances that the search would not reach; every instance is checked as before.";
 const NARROW_HELP: &str = "A heuristic. With a sheet chosen on the diagram (Shift+wheel, [ or ]), placeholders are replaced only by cells near that sheet. Faster, but can miss instances; it never offers an invalid one.";
 
 impl SettingsView {

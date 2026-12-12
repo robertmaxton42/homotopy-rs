@@ -50,6 +50,10 @@ pub struct InferredInstance {
     /// Whether it is the inverse of the instance that is attached: the schema is invertible and
     /// it is its target that matches the diagram. `diagram` is then the inverse too.
     pub inverse: bool,
+    /// Whether a replacement in it was one that an existing instance was made with (see
+    /// [`reused_replacements`]), for a placeholder that nothing in the diagram mentions. The
+    /// instance is valid like any other; this is only for saying where the guess came from.
+    pub reused: bool,
 }
 
 /// What the key of an instance found for the inverse of its schema starts with, so that they
@@ -59,6 +63,15 @@ pub(super) const INVERSE_KEY: usize = u32::MAX as usize;
 /// [`seeds`]) starts with, followed by the number of the way: after the instances found by
 /// searching for the replacements, and before the inverses.
 pub(super) const SEEDED_KEY: usize = INVERSE_KEY - 1;
+/// What the key of an instance that has a replacement taken from an existing instance (see
+/// [`reused_replacements`]) starts with, followed by the numbers of the candidates (for those
+/// that were not reused, the number in the list of the pool's candidates; for those reused, the
+/// number in the list of what was reused): after the instances found by searching the pool, and
+/// before those found by reading the diagram (after the way's number, within a way).
+pub(super) const REUSED_KEY: usize = SEEDED_KEY - 1;
+
+/// The most replacements taken from existing instances for one placeholder.
+pub(super) const MAX_REUSED: usize = 8;
 
 /// The cells that the replacements of placeholders are made from.
 pub(super) struct Pool<'a> {
@@ -603,6 +616,85 @@ impl<'a> Pool<'a> {
     }
 }
 
+/// The replacements to offer first for the placeholders of a schema that nothing the schema is
+/// attached along mentions, taken from the instances that exist in the signature: for each such
+/// placeholder (by index in `parameters`), what it was replaced with in an instance of the
+/// schema itself, and then in an instance of any other schema that has the placeholder, each
+/// once, in the order of the signature, at most [`MAX_REUSED`].
+///
+/// The placeholders are the ones that depend on a placeholder only because the schema lists it
+/// (`σ[T/Ḟ, 1/Ġ, p/η̇]`, where `σ` is about the functors and the transformation `η̇` is a
+/// dependency): nothing in the diagram that `σ` is attached to says which `η̇` is meant, and the
+/// cells to choose from are all of the right type there are. A placeholder that a side
+/// mentions (directly, or in the type of one that it does) is left to the diagram, which does
+/// say. This is a guess, a heuristic: the replacements are only candidates, and every instance
+/// made with them is checked as any other (`Pool::fits` here, and the attaching in
+/// [`InferSearch`]).
+fn reused_replacements(
+    signature: &Signature,
+    schema: Generator,
+    parameters: &[Generator],
+    schema_diagram: &DiagramN,
+) -> Vec<Vec<Diagram>> {
+    let mut mentioned: FastHashSet<Generator> = FastHashSet::default();
+    let mut todo: Vec<Generator> = schema_diagram
+        .source()
+        .generators()
+        .into_keys()
+        .chain(schema_diagram.target().generators().into_keys())
+        .filter(|g| parameters.contains(g))
+        .collect();
+    while let Some(g) = todo.pop() {
+        if !mentioned.insert(g) {
+            continue;
+        }
+        if let Some(info) = signature.generator_info(g) {
+            todo.extend(
+                info.diagram
+                    .generators()
+                    .into_keys()
+                    .filter(|h| parameters.contains(h)),
+            );
+        }
+    }
+    let wanted: Vec<bool> = parameters.iter().map(|g| !mentioned.contains(g)).collect();
+    let mut reused: Vec<Vec<Diagram>> = vec![vec![]; parameters.len()];
+    if !wanted.iter().any(|&w| w) {
+        return reused;
+    }
+    let made: Vec<(Generator, &Vec<(Generator, Diagram)>)> = signature
+        .iter()
+        .filter_map(|info| {
+            let made = info.instance.as_ref()?;
+            Some((made.schema, &made.substitution))
+        })
+        .collect();
+    // The schema's own instances first, then those of other schemas.
+    for same in [true, false] {
+        for (of, substitution) in &made {
+            if (*of == schema) != same {
+                continue;
+            }
+            for (placeholder, replacement) in *substitution {
+                let Some(index) = parameters.iter().position(|p| p == placeholder) else {
+                    continue;
+                };
+                let own = signature
+                    .generator_info(*placeholder)
+                    .map(|info| &info.diagram);
+                if wanted[index]
+                    && reused[index].len() < MAX_REUSED
+                    && own != Some(replacement)
+                    && !reused[index].contains(replacement)
+                {
+                    reused[index].push(replacement.clone());
+                }
+            }
+        }
+    }
+    reused
+}
+
 impl Signature {
     /// The ways to instantiate a schema so that it can be attached to `haystack` at `point`,
     /// attaching to its `boundary` (as in the attach menu). Instances of generators that the
@@ -624,7 +716,7 @@ impl Signature {
         )
         .cells();
         let Some(mut search) =
-            InferSearch::new(self, cells, schema, haystack, boundary, point, true)
+            InferSearch::new(self, cells, schema, haystack, boundary, point, true, true)
         else {
             return vec![];
         };
@@ -688,6 +780,10 @@ pub(super) struct InferSearch {
     /// The searches to make, one after the other (see [`Plan`]), and the one that is going.
     plans: Vec<Plan>,
     plan: usize,
+    /// For each placeholder (by index in `parameters`), the replacements that existing instances
+    /// of schemas with it were made with, if nothing in the schema's sides mentions it (see
+    /// [`reused_replacements`]); empty to search as before.
+    reused: Vec<Vec<Diagram>>,
     /// What has been found, so that a way of reading replacements off the diagram that overlaps
     /// another does not find it twice.
     #[allow(clippy::type_complexity)]
@@ -714,12 +810,15 @@ struct Plan {
 
 struct Candidates {
     list: Vec<Diagram>,
+    /// For each in the list, whether it was reused and its number (see [`REUSED_KEY`]).
+    numbers: Vec<(bool, usize)>,
     next: usize,
 }
 
 struct Chosen {
     parameter: usize,
     candidate: usize,
+    reused: bool,
     replacement: Diagram,
 }
 
@@ -738,6 +837,8 @@ impl InferSearch {
     /// in the same diagram (which share the work of making the composites in them). `None` if
     /// there is nothing to search: the schema has no placeholders, or is not a cell of the
     /// dimension to attach.
+    // The two switches are the heuristics of `InferenceLimits`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         signature: &Signature,
         cells: Rc<Cells>,
@@ -746,6 +847,7 @@ impl InferSearch {
         boundary: Boundary,
         point: &[Height],
         seeding: bool,
+        reuse: bool,
     ) -> Option<Self> {
         let parameters = signature.parameters(schema);
         let Some(Diagram::DiagramN(schema_diagram)) = signature
@@ -832,6 +934,12 @@ impl InferSearch {
             plans.push(unread);
         }
 
+        let reused = if reuse {
+            reused_replacements(signature, schema, &parameters, &schema_diagram)
+        } else {
+            vec![vec![]; parameters.len()]
+        };
+
         Some(Self {
             signature: signature.clone(),
             cells,
@@ -847,6 +955,7 @@ impl InferSearch {
             done: false,
             plans,
             plan: 0,
+            reused,
             seen: FastHashSet::default(),
             stack: vec![],
             chosen: vec![],
@@ -877,13 +986,14 @@ impl InferSearch {
             self.stack.clear();
             return false;
         }
-        let candidate = frame.next;
-        let replacement = frame.list[candidate].clone();
+        let (reused, candidate) = frame.numbers[frame.next];
+        let replacement = frame.list[frame.next].clone();
         frame.next += 1;
         self.chosen.truncate(depth - 1);
         self.chosen.push(Chosen {
             parameter: self.order[depth - 1],
             candidate,
+            reused,
             replacement,
         });
         if depth == self.order.len() {
@@ -928,16 +1038,51 @@ impl InferSearch {
             .seed
             .as_ref()
             .and_then(|(_, way)| way[parameter].as_ref());
-        let list = match read {
+        let (list, numbers) = match read {
             // Read off the diagram: what it is is known, and whether it fits what the others
             // chosen make of the placeholder's type is not.
             Some(replacement) if pool.fits(placeholder, replacement, &substitution) => {
-                vec![replacement.clone()]
+                (vec![replacement.clone()], vec![(false, 0)])
             }
-            Some(_) => vec![],
-            None => pool.candidates(placeholder, &substitution),
+            Some(_) => (vec![], vec![]),
+            None => {
+                // What existing instances were made with comes first, when it fits; the
+                // pool's candidates follow, in their order, without those tried already. A
+                // replacement that is one of the pool's keeps the number it has there (so
+                // that what the pool finds is in the same place in the list of instances,
+                // and is not called reused); only a replacement that the pool does not have
+                // is numbered among those reused.
+                let found = pool.candidates(placeholder, &substitution);
+                let mut list: Vec<Diagram> = vec![];
+                let mut numbers = vec![];
+                let mut fresh = 0;
+                for replacement in &self.reused[parameter] {
+                    if !pool.fits(placeholder, replacement, &substitution) {
+                        continue;
+                    }
+                    if let Some(number) = found.iter().position(|c| c == replacement) {
+                        numbers.push((false, number));
+                    } else {
+                        numbers.push((true, fresh));
+                        fresh += 1;
+                    }
+                    list.push(replacement.clone());
+                }
+                let reused = list.len();
+                for (number, candidate) in found.into_iter().enumerate() {
+                    if !list[..reused].contains(&candidate) {
+                        numbers.push((false, number));
+                        list.push(candidate);
+                    }
+                }
+                (list, numbers)
+            }
         };
-        self.stack.push(Candidates { list, next: 0 });
+        self.stack.push(Candidates {
+            list,
+            numbers,
+            next: 0,
+        });
     }
 
     /// The instances found since the last time this was asked, each with the numbers of the
@@ -972,6 +1117,7 @@ impl InferSearch {
         for chosen in &chosen {
             key[chosen.parameter] = chosen.candidate;
         }
+        let reused = chosen.iter().any(|chosen| chosen.reused);
 
         let pool = Pool::from_cells(&self.signature, Rc::clone(&self.cells));
         let source = self.schema_diagram.source();
@@ -1020,6 +1166,9 @@ impl InferSearch {
                 continue;
             };
             let mut key = key.clone();
+            if reused {
+                key.insert(0, REUSED_KEY);
+            }
             if let Some(number) = way {
                 key.splice(0..0, [SEEDED_KEY, number]);
             }
@@ -1041,6 +1190,7 @@ impl InferSearch {
                         diagram: diagram.clone(),
                         embedding,
                         inverse,
+                        reused,
                     },
                 ));
             }
@@ -1276,7 +1426,7 @@ mod tests {
         // `e` is solved right after `P` and before `P'`.
         let cells = Pool::new(&sig, haystack.generators().into_keys()).cells();
         let search =
-            InferSearch::new(&sig, cells, s, &haystack, Boundary::Target, &[], true).unwrap();
+            InferSearch::new(&sig, cells, s, &haystack, Boundary::Target, &[], true, true).unwrap();
         assert_eq!(search.order, vec![0, 2, 1, 3]);
         let mut total = 0;
         for point in [
@@ -1682,6 +1832,7 @@ mod tests {
                     Boundary::Target,
                     &[],
                     true,
+                    true,
                 )
                 .unwrap()
             };
@@ -2013,9 +2164,17 @@ mod tests {
         let (sig, s, haystack) = read_off();
         let search = |seeding: bool| {
             let cells = Pool::new(&sig, haystack.generators().into_keys()).cells();
-            let mut search =
-                InferSearch::new(&sig, cells, s, &haystack, Boundary::Target, &[], seeding)
-                    .unwrap();
+            let mut search = InferSearch::new(
+                &sig,
+                cells,
+                s,
+                &haystack,
+                Boundary::Target,
+                &[],
+                seeding,
+                true,
+            )
+            .unwrap();
             while !search.step() {}
             search.finish()
         };
@@ -2062,8 +2221,184 @@ mod tests {
         let haystack: Diagram = d.into();
         let cells = Pool::new(&sig, haystack.generators().into_keys()).cells();
         let mut search =
-            InferSearch::new(&sig, cells, s, &haystack, Boundary::Target, &[], true).unwrap();
+            InferSearch::new(&sig, cells, s, &haystack, Boundary::Target, &[], true, true).unwrap();
         assert!(search.step(), "nothing to search");
         assert!(search.finish().is_empty());
+    }
+
+    /// The instances of `s` of `independent` found for `haystack` at the top, searching the
+    /// replacements with or without taking them from the instances there are.
+    fn with_reuse(
+        sig: &Signature,
+        s: Generator,
+        haystack: &Diagram,
+        reuse: bool,
+    ) -> Vec<super::InferredInstance> {
+        let cells =
+            Pool::reaching(sig, haystack.generators().into_keys(), haystack.dimension()).cells();
+        let mut search =
+            InferSearch::new(sig, cells, s, haystack, Boundary::Target, &[], true, reuse).unwrap();
+        while !search.step() {}
+        search.finish()
+    }
+
+    /// `S` of `independent` depends on the placeholder `e'` (with `P'`) that its sides do not
+    /// mention, so nothing in the diagram says which one is meant, and the cell `u` that the
+    /// instance made by hand used for it is not in the diagram to be found among its cells.
+    #[test]
+    fn a_replacement_used_in_an_existing_instance_is_offered_for_a_placeholder_nothing_mentions() {
+        let (mut sig, s, q, u) = independent();
+        let haystack = small_haystack(&q);
+        let u_diagram: Diagram = u.clone().into();
+        let parameters = sig.parameters(s);
+        assert_eq!(parameters.len(), 4);
+        let e2 = parameters[3];
+        let uses_u = |found: &[super::InferredInstance]| {
+            found
+                .iter()
+                .filter(|f| {
+                    f.substitution
+                        .iter()
+                        .any(|(g, d)| *g == e2 && *d == u_diagram)
+                })
+                .count()
+        };
+
+        // No instance made with `u`: nothing is reused, and the search is as it was.
+        let before = with_reuse(&sig, s, &haystack, true);
+        let off = with_reuse(&sig, s, &haystack, false);
+        assert!(!before.is_empty());
+        assert_eq!(uses_u(&before), 0);
+        assert!(before.iter().all(|f| !f.reused));
+        let summary = |found: &[super::InferredInstance]| -> Vec<_> {
+            found
+                .iter()
+                .map(|f| (f.substitution.clone(), f.embedding.clone()))
+                .collect()
+        };
+        assert!(summary(&before) == summary(&off));
+
+        // An instance of `S` made by hand with `u` for `e'`.
+        let mut substitution = before[0].substitution.clone();
+        substitution.retain(|(g, _)| *g != e2 && *g != parameters[1]);
+        substitution.push((parameters[1], q.clone().into()));
+        substitution.push((e2, u_diagram.clone()));
+        let substitution = sig.normalise(&substitution);
+        sig.instantiate(s, &substitution).unwrap();
+
+        // Only the placeholders that no side mentions have something to reuse: not `P` and `e`.
+        let Some(Diagram::DiagramN(schema)) = sig.generator_info(s).map(|i| i.diagram.clone())
+        else {
+            unreachable!()
+        };
+        let reused = super::reused_replacements(&sig, s, &parameters, &schema);
+        assert!(reused[0].is_empty() && reused[2].is_empty(), "{reused:?}");
+        assert_eq!(reused[3], vec![u_diagram.clone()]);
+        assert_eq!(reused[1], vec![Diagram::from(q.clone())]);
+
+        let on = with_reuse(&sig, s, &haystack, true);
+        let off = with_reuse(&sig, s, &haystack, false);
+        assert_eq!(
+            uses_u(&off),
+            0,
+            "without the heuristic `u` is not a candidate"
+        );
+        assert!(uses_u(&on) > 0, "{on:?}");
+        // Nothing else is lost or changed: what was found before is found, in its order, then
+        // what was reused.
+        let first = on.iter().position(|f| f.reused).unwrap();
+        assert!(on[first..].iter().all(|f| f.reused));
+        // (Those that the pool finds too are where they were: the first `reused` are what only
+        // reusing found.)
+        assert!(summary(&on[..first]) == summary(&off));
+        assert!(on
+            .iter()
+            .filter(|f| f.reused)
+            .all(|f| uses_u(std::slice::from_ref(f)) == 1));
+        // Every instance found is valid: it can be made, and it attaches where it was found.
+        for f in &on {
+            let instance = sig.clone().instantiate(s, &f.substitution).unwrap();
+            let Diagram::DiagramN(cell) = sig.generator_info(instance).map_or_else(
+                || {
+                    let mut sig = sig.clone();
+                    let instance = sig.instantiate(s, &f.substitution).unwrap();
+                    sig.generator_info(instance).unwrap().diagram.clone()
+                },
+                |info| info.diagram.clone(),
+            ) else {
+                unreachable!()
+            };
+            let Diagram::DiagramN(haystack) = &haystack else {
+                unreachable!()
+            };
+            assert!(haystack
+                .clone()
+                .identity()
+                .attach(&cell, Boundary::Target, &f.embedding)
+                .is_ok());
+        }
+    }
+
+    /// Through the attach options: with the limit `reuse` on the option made with the replacement
+    /// used before is there and says so, with it off (and in what the limits were kept as before
+    /// it existed) it is not.
+    #[test]
+    fn the_reuse_limit_switches_the_heuristic_and_the_option_says_where_it_came_from() {
+        let (mut sig, s, q, u) = independent();
+        let parameters = sig.parameters(s);
+        let (p2, e2) = (parameters[1], parameters[3]);
+        let u: Diagram = u.into();
+        // An instance made by hand, with `u` for `e'` (and `q` for `P'`, which it is about).
+        let base = sig.infer_instances(s, &small_haystack(&q), Boundary::Target, &[]);
+        let mut substitution: Vec<_> = base[0]
+            .substitution
+            .iter()
+            .filter(|(g, _)| *g != e2 && *g != p2)
+            .cloned()
+            .collect();
+        substitution.push((p2, q.clone().into()));
+        substitution.push((e2, u.clone()));
+        sig.instantiate(s, &substitution).unwrap();
+        let proof = ProofState {
+            signature: sig,
+            workspace: Some(Workspace::new(small_haystack(&q))),
+            ..ProofState::default()
+        };
+
+        let options = |limits: InferenceLimits| {
+            run_to_end(AttachOptionsJob::new(&proof, &[], false, limits, None).unwrap()).options
+        };
+        let with_u = |options: &[crate::proof::AttachOption]| {
+            options
+                .iter()
+                .filter(|o| {
+                    o.substitution
+                        .as_ref()
+                        .is_some_and(|s| s.iter().any(|(g, d)| *g == e2 && *d == u))
+                })
+                .count()
+        };
+        let on = options(InferenceLimits::UNLIMITED);
+        let off = options(InferenceLimits {
+            reuse: false,
+            ..InferenceLimits::UNLIMITED
+        });
+        assert!(with_u(&on) > 0);
+        assert_eq!(with_u(&off), 0);
+        for option in &on {
+            let said = option
+                .label
+                .as_deref()
+                .is_some_and(|l| l.contains("replacement used before"));
+            let uses_u = with_u(std::slice::from_ref(option)) == 1;
+            assert_eq!(said, uses_u, "{:?}", option.label);
+        }
+        assert!(off
+            .iter()
+            .all(|o| !o.label.as_deref().unwrap_or("").contains("used before")));
+        // Limits kept before the setting existed have it on.
+        let old: InferenceLimits =
+            serde_json::from_str(r#"{"enabled":true,"generator_ms":0,"max_dimension":7}"#).unwrap();
+        assert!(old.reuse && old.seeding);
     }
 }

@@ -405,6 +405,32 @@ indicator: see "Laying out diagrams" below.
       `[R5,S3]` ≥ 3 s (cut) → 92 ms, `σ[η̇→η̇′]` (50) ≥ 3 s (cut) → 6 ms, `π_η̇,1η̇ = π_η̇,2η̇` (72) ≥ 3 s (cut) → 3 ms, the
       `ς` spec (119) → 6 ms, 115 → 5 ms, 68 → 53 ms. Still cut: `∀η̇, ζ[η̇]η̇ = 1_G` (31) in the direction whose side (`1_G`) has no cell
       to read, 48, 77, 78, 82 (no instance of a cell they depend on is needed or there are many unbound placeholders).
+    - **Reusing replacements from existing instances** (`reused_replacements` in `inference.rs`,
+      `InferenceLimits::reuse`, `InferredInstance::reused`, `REUSED_KEY`, `MAX_REUSED`; setting *Heuristic: try
+      replacements used in existing instances first*, `infer_reuse`, kept as `reuse_replacements` in
+      `homotopy-inference-settings`; user decision: "Yes, offer replacements from existing instances"; user-facing text
+      in `doc/placeholders.md`). Aimed at the gap below (`σ[T/Ḟ, 1/Ġ, p/η̇]`, `ζ[p]`): a placeholder that nothing the
+      schema attaches along mentions (not in the generators of either side nor, transitively, in the types of those
+      placeholders: `η̇` is a dependency only) has nothing in the diagram to determine it. Its candidates are now
+      first the replacements it has in the instances of the signature (`Instance::substitution`, trivial entries are
+      not recorded): those of the schema itself, then of any other schema that has the placeholder, in signature
+      order, deduplicated, at most `MAX_REUSED` = 8 (a heuristic: it can miss, and it can reach what the pool does
+      not). Not for placeholders that a way (seeds) binds, nor for mentioned ones. In `InferSearch::descend` each reused
+      replacement is kept only if `Pool::fits` (type given the replacements chosen so far), and goes at the front
+      of the list; the pool's candidates follow without repeats. Every instance is checked as any other, so nothing
+      invalid is offered. **Order**: a reused replacement that is also one of the pool's keeps the number it has
+      there (so what searching finds is where it was, and is not marked); only one the pool does not have is
+      numbered among the reused (`Chosen::reused`), and an instance with any such has `REUSED_KEY` (`SEEDED_KEY - 1`)
+      in front of its numbers. The final order is: found by searching, then with a reused replacement, then (as before)
+      read off the diagram (`[SEEDED_KEY, way, REUSED_KEY?, numbers]`), then inverses (`INVERSE_KEY` first). The
+      candidates are tried first, so `MAX_SUBSTITUTIONS` reaches them. Option label: "... (replacement used before)".
+      `reuse` is `serde(default)` on (stored limits and recorded actions read as before), goes to the worker with the
+      other limits, and is off in the sweeps of `instance_sweep.rs` (`capped`) because an existing instance is the very
+      thing reused (trivially found); `known_gaps_and_the_replacements_that_existing_instances_were_made_with` reports per
+      schema, with the instance itself removed from the signature (the honest measure), which of `KNOWN_GAPS` now
+      pass. Tests: `inference::tests::a_replacement_used_in_an_existing_instance_is_offered_for_a_placeholder_nothing_mentions`
+      (synthetic: none without an instance, none with the flag off, valid, order) and
+      `the_reuse_limit_switches_the_heuristic_and_the_option_says_where_it_came_from`. Not verified on the fixture.
     - **Known gaps**: instances made by hand for `ζ[η̇]`, `σ[η̇]` (`ζ[p]`, `ζ[Tp]`, `σ[T/Ḟ, 1/Ġ, p/η̇]`) are not inferred
       (`KNOWN_GAPS` in `instance_sweep.rs`): they depend on a transformation `η̇` that the cells they attach along do not mention,
       so nothing in the diagram says which one is meant (offering every 5-cell of the signature of the right type gave 272 options
