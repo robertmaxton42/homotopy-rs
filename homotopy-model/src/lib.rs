@@ -4,5 +4,6 @@ pub mod job;
 pub mod migration;
 pub mod proof;
 pub mod remote;
+pub mod rotation;
 pub mod serialize;
 pub mod sheets;

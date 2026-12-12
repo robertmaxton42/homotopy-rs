@@ -4,7 +4,7 @@ pub use history::Proof;
 use history::{History, UndoState};
 use homotopy_core::{common::Generator, signature::Signature as _, Diagram, SliceIndex};
 use homotopy_graphics::{manim, stl, svg, tikz};
-pub use homotopy_model::{history, job, migration, proof, serialize};
+pub use homotopy_model::{history, job, migration, proof, rotation, serialize};
 use homotopy_model::{
     job::run_to_end,
     proof::{
@@ -12,6 +12,7 @@ use homotopy_model::{
         InferenceLimits, InferenceReport, NoAttachment, Streamed,
     },
 };
+use rotation::Rotation;
 use serde::Serialize;
 use thiserror::Error;
 use wasm_bindgen::JsCast;
@@ -65,6 +66,9 @@ pub enum Action {
     Arm(Option<Generator>),
     HighlightAttachment(Option<AttachOption>),
     HighlightSlice(Option<SliceIndex>),
+    /// Turn the 2D view to show another pair of coordinates (`None`: the outermost two). Only
+    /// shown, not the project: no step of the history, and not refused while a task runs.
+    SetRotation(Option<Rotation>),
 
     /// Change an instantiation in progress (see [`Drafts`]). Not part of the project.
     Draft(DraftEdit),
@@ -197,6 +201,7 @@ impl Action {
             | Self::Arm(_)
             | Self::HighlightAttachment(_)
             | Self::HighlightSlice(_)
+            | Self::SetRotation(_)
             | Self::SetRemoteProjectMetadata(_)
             | Self::Help => true,
         }
@@ -357,6 +362,8 @@ impl State {
     /// Starts to update the state in response to an [Action]. This is either all that there is
     /// to it, or a [`Task`] that does the rest of the work without touching the state, whose
     /// output [`finish`](Self::finish) then commits.
+    // (One arm for each action, which is what the complexity counts.)
+    #[allow(clippy::cognitive_complexity)]
     pub fn start(&mut self, action: Action) -> Result<Started, ModelError> {
         match action {
             // Opening or closing a folder (or the instances of a generator) is shown, not done to
@@ -623,6 +630,12 @@ impl State {
                 self.armed = None;
                 return self.start_attach_search(&point, weak_units, limits, Some(generator));
             }
+            Action::SetRotation(rotation) => {
+                // The coordinates shown are part of the view, kept with the workspace as it is
+                // now (undoing goes to the view that the earlier step had).
+                self.set_rotation(rotation);
+                return Ok(Started::Done(false));
+            }
             Action::Arm(generator) => {
                 self.clear_selections();
                 self.armed = generator;
@@ -648,6 +661,15 @@ impl State {
         }
 
         Ok(Started::Done(true))
+    }
+
+    /// Handler for [`Action::SetRotation`].
+    fn set_rotation(&mut self, rotation: Option<Rotation>) {
+        self.history.amend(|state| {
+            if let Some(workspace) = &mut state.workspace {
+                workspace.set_rotation(rotation);
+            }
+        });
     }
 
     /// Begins to keep the options that the search which has just been started finds: for the rest

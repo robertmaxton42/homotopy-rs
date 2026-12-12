@@ -26,10 +26,26 @@ impl<const N: usize> Deref for Simplex<N> {
 /// Generate a 2-dimensional simplicial complex for a diagram.
 #[must_use]
 pub fn make_complex<const N: usize>(diagram: &Diagram) -> Vec<(Simplex<N>, bool)> {
+    make_complex_with(diagram, &crate::axes::identity())
+}
+
+/// Like [`make_complex`], for the coordinates in the order of `permutation`.
+///
+/// (See [`crate::axes::Axes::permutation`]: the points' first two coordinates are the ones that
+/// are drawn, and the others, which come after them, are projected.)
+///
+/// # Panics
+///
+/// If the diagram has fewer than `N` dimensions.
+#[must_use]
+pub fn make_complex_with<const N: usize>(
+    diagram: &Diagram,
+    permutation: &[usize; N],
+) -> Vec<(Simplex<N>, bool)> {
     const TRI_ASSEMBLY_ORDER: [[usize; 3]; 2] = [[0, 1, 3], [0, 3, 2]];
 
     // Extract cubical mesh.
-    let mesh = Mesh::new(diagram).unwrap();
+    let mesh = Mesh::new_with(diagram, permutation).unwrap();
 
     let mut complex = vec![];
     for cube in mesh.cubes() {

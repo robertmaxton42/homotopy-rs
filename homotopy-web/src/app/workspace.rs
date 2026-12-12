@@ -13,6 +13,7 @@ use crate::{
             DiagramSvg,
         },
         info::get_onboarding_message,
+        pair_svg::PairSvg,
         tex::TexSpan,
         AppSettings,
     },
@@ -66,7 +67,9 @@ pub fn WorkspaceView(props: &Props) -> Html {
         />
     };
     let slice_buttons = match workspace {
-        Some(ref ws) if matches!(ws.view.dimension(), 1 | 2) => {
+        // (Not in a view of other coordinates: a slice there would be of the outermost one,
+        // which is not what is drawn.)
+        Some(ref ws) if matches!(ws.view.dimension(), 1 | 2) && ws.axes().is_none() => {
             let diagram = ws.visible_diagram();
             html! {
                 <SliceControl
@@ -92,6 +95,7 @@ pub fn WorkspaceView(props: &Props) -> Html {
                         increase_view={props.dispatch.reform(Action::Proof).reform(proof::Action::IncreaseView)}
                         decrease_view={props.dispatch.reform(Action::Proof).reform(proof::Action::DecreaseView)}
                         dimension={ws.diagram.dimension()}
+                        rotation={ws.view.rotation()}
                     />
                     <ViewControl />
                 </div>
@@ -99,9 +103,19 @@ pub fn WorkspaceView(props: &Props) -> Html {
         },
     );
 
+    let view_only = match workspace {
+        Some(ws) if ws.axes().is_some() => html! {
+            <div class="workspace__view-only">
+                {"View only in this orientation: rotate back to the top two dimensions to edit"}
+            </div>
+        },
+        _ => Default::default(),
+    };
+
     html! {
         <div class="workspace">
             {diagram_view}
+            {view_only}
             {slice_buttons}
             <div class="workspace__overlay-top">
                 {project_title}
@@ -116,7 +130,21 @@ fn view_diagram(props: &Props, diagram_ref: NodeRef, on_laid_out: Callback<()>) 
         match ws.view.dimension() {
             0 => view_diagram_svg::<0>(props, diagram_ref, on_laid_out),
             1 => view_diagram_svg::<1>(props, diagram_ref, on_laid_out),
-            2 => view_diagram_svg::<2>(props, diagram_ref, on_laid_out),
+            2 => match ws.axes() {
+                Some(axes) => html! {
+                    <PanZoomComponent on_scroll={props.dispatch.reform(Action::Proof).reform(proof::Action::SwitchSlice)}>
+                        <PairSvg
+                            diagram={ws.visible_diagram()}
+                            axes={axes}
+                            id="workspace__diagram"
+                            signature={props.signature.clone()}
+                            diagram_ref={diagram_ref}
+                            on_laid_out={on_laid_out}
+                        />
+                    </PanZoomComponent>
+                },
+                None => view_diagram_svg::<2>(props, diagram_ref, on_laid_out),
+            },
             _ => {
                 html! {
                     <DiagramGl

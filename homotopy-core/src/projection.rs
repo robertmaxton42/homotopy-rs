@@ -59,8 +59,26 @@ impl<const N: usize> Projection<N> {
         layout: &Layout<N>,
         depths: &Depths<N>,
     ) -> Result<Self, DimensionError> {
+        Self::new_with(diagram, layout, depths, &crate::axes::identity())
+    }
+
+    /// Like [`new`](Self::new), for points whose coordinates are in the order of `permutation`
+    /// (see [`crate::axes::Axes::permutation`]), with the layout and depths in the same order.
+    /// The vertical axis of the view is the coordinate at the first position of the keys.
+    pub fn new_with(
+        diagram: &Diagram,
+        layout: &Layout<N>,
+        depths: &Depths<N>,
+        permutation: &[usize; N],
+    ) -> Result<Self, DimensionError> {
         use Height::Singular;
         use SliceIndex::Interior;
+
+        // The level of explosion of the vertical coordinate: the one whose edges give the
+        // inputs and outputs of a point.
+        let vertical = permutation.iter().position(|&p| p == 0).unwrap_or(0);
+        // Where the horizontal position is in the layout (the coordinate at the key position 1).
+        let horizontal_position = N.saturating_sub(2);
 
         if diagram.dimension() < N {
             return Err(DimensionError);
@@ -72,15 +90,15 @@ impl<const N: usize> Projection<N> {
             [Boundary::Source.into(); N],
             diagram.clone(),
         ));
-        for i in 0..N {
+        for (i, &position) in permutation.iter().enumerate() {
             graph = graph.explode_graph(
                 |_, key, si| {
                     let mut key = *key;
-                    key[i] = si;
+                    key[position] = si;
                     Some(key)
                 },
-                |_, _, r| (i == 0).then(|| r.direction()),
-                |_, key, r| (i > 0 && r.is_atomic()).then_some(*key),
+                |_, _, r| (i == vertical).then(|| r.direction()),
+                |_, key, r| (i > vertical && r.is_atomic()).then_some(*key),
             )?;
         }
 
@@ -207,9 +225,9 @@ impl<const N: usize> Projection<N> {
                     // To determine which, we check if the incoming strand crosses over the outgoing strand using the layout.
                     let &i = front_inputs.first().unwrap();
                     let &j = front_outputs.first().unwrap();
-                    let position_node = layout[&coord][0];
-                    let position_input_wire = layout[&input_coords[i]][0];
-                    let position_output_wire = layout[&output_coords[j]][0];
+                    let position_node = layout[&coord][horizontal_position];
+                    let position_input_wire = layout[&input_coords[i]][horizontal_position];
+                    let position_output_wire = layout[&output_coords[j]][horizontal_position];
 
                     if matches!(
                         (
@@ -269,16 +287,22 @@ pub struct Depths<const N: usize> {
 
 impl<const N: usize> Depths<N> {
     pub fn new(diagram: &Diagram) -> Result<Self, DimensionError> {
+        Self::new_with(diagram, &crate::axes::identity())
+    }
+
+    /// Like [`new`](Self::new), for points whose coordinates are in the order of `permutation`
+    /// (see [`crate::axes::Axes::permutation`]).
+    pub fn new_with(diagram: &Diagram, permutation: &[usize; N]) -> Result<Self, DimensionError> {
         let mut graph = Scaffold::default();
         graph.add_node(ScaffoldNode::new(
             [Boundary::Source.into(); N],
             diagram.clone(),
         ));
-        for i in 0..N {
+        for &position in permutation {
             graph = graph.explode_graph(
                 |_, key, si| {
                     let mut key = *key;
-                    key[i] = si;
+                    key[position] = si;
                     Some(key)
                 },
                 |_, _, _| Some(()),
