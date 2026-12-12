@@ -70,6 +70,14 @@ pub struct Mesh<const N: usize> {
 impl<const N: usize> Mesh<N> {
     /// Constructs the mesh of depth `N` for the given diagram.
     pub fn new(diagram: &Diagram) -> Result<Self, DimensionError> {
+        Self::new_with(diagram, &crate::axes::identity())
+    }
+
+    /// Like [`new`](Self::new), with the coordinate that is exploded at level `l` put at
+    /// `permutation[l]` in the coordinates of the points (see [`crate::axes::Axes::permutation`]).
+    /// The cubes are along the levels as before, so a cube along the levels of the first two
+    /// coordinates of the keys is one that the view draws.
+    pub fn new_with(diagram: &Diagram, permutation: &[usize; N]) -> Result<Self, DimensionError> {
         if diagram.dimension() < N {
             return Err(DimensionError);
         }
@@ -81,8 +89,8 @@ impl<const N: usize> Mesh<N> {
                 diagram.clone(),
             ))));
 
-        for i in 0..N {
-            mesh = mesh.explode(i)?;
+        for (i, &position) in permutation.iter().enumerate() {
+            mesh = mesh.explode(i, position)?;
         }
 
         Ok(mesh)
@@ -122,11 +130,11 @@ impl<const N: usize> Mesh<N> {
         })
     }
 
-    fn explode(&self, index: usize) -> Result<Self, DimensionError> {
+    fn explode(&self, index: usize, position: usize) -> Result<Self, DimensionError> {
         let explosion = self.graph.explode(
             |_, coord, si| {
                 let mut coord = *coord;
-                coord[index] = si;
+                coord[position] = si;
                 Some(coord)
             },
             |_, _, _| Some(()),
