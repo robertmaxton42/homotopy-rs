@@ -222,6 +222,7 @@ fn known_gaps_and_the_replacements_that_existing_instances_were_made_with() {
     let mut table: std::collections::BTreeMap<usize, [usize; 4]> =
         std::collections::BTreeMap::new();
     let mut lost = 0;
+    let mut times: std::collections::BTreeMap<usize, std::time::Duration> = Default::default();
     let found_in = |out: &homotopy_model::proof::AttachOutcome,
                     subst: &[(Generator, Diagram)],
                     inverse: bool,
@@ -278,12 +279,11 @@ fn known_gaps_and_the_replacements_that_existing_instances_were_made_with() {
                     inverse,
                     &embedding,
                 );
-                let with = found_in(
-                    &search(&state, reusing(limit)),
-                    &made.substitution,
-                    inverse,
-                    &embedding,
-                );
+                let started = std::time::Instant::now();
+                let reusing_out = search(&state, reusing(limit));
+                let slowest = times.entry(made.schema.id).or_default();
+                *slowest = (*slowest).max(started.elapsed());
+                let with = found_in(&reusing_out, &made.substitution, inverse, &embedding);
                 let left_out = leave_out && {
                     let mut other = state.clone();
                     other.signature.remove(info.generator);
@@ -310,7 +310,8 @@ fn known_gaps_and_the_replacements_that_existing_instances_were_made_with() {
     println!("schema: [checked, without reusing, reusing, reusing with the instance left out]");
     for (schema, row) in &table {
         println!(
-            "  {schema}: {row:?}{}",
+            "  {schema}: {row:?}, slowest search with reusing {:?}{}",
+            times.get(schema),
             if leave_out && row[3] == row[0] {
                 "  NOW PASSES"
             } else {

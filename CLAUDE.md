@@ -430,7 +430,7 @@ indicator: see "Laying out diagrams" below.
       schema, with the instance itself removed from the signature (the honest measure), which of `KNOWN_GAPS` now
       pass. Tests: `inference::tests::a_replacement_used_in_an_existing_instance_is_offered_for_a_placeholder_nothing_mentions`
       (synthetic: none without an instance, none with the flag off, valid, order) and
-      `the_reuse_limit_switches_the_heuristic_and_the_option_says_where_it_came_from`. Not verified on the fixture.
+      `the_reuse_limit_switches_the_heuristic_and_the_option_says_where_it_came_from`. **Measured on the fixture** (release, 5 s per generator, every boundary point, the instance left out of the signature): `ζ[η̇]` (29: `ζ[p]`, `ζ[Tp]`, `ζ[X̊η̇]`) 54 of 54 found (0 without), slowest search 0.5 s; `σ[η̇]` (38) 8 of 8 (0 without), 0.19 s; `ζ[η̇′]` (47) 0 of 24 still missed (its instance replaces only `Ḟ′, Ġ′`, `η̇′` stays itself, nothing to reuse); `−₍₂₎ congr` (97) found only with the instance itself present (4 of 4), 0 of 4 left out.
     - **Known gaps**: instances made by hand for `ζ[η̇]`, `σ[η̇]` (`ζ[p]`, `ζ[Tp]`, `σ[T/Ḟ, 1/Ġ, p/η̇]`) are not inferred
       (`KNOWN_GAPS` in `instance_sweep.rs`): they depend on a transformation `η̇` that the cells they attach along do not mention,
       so nothing in the diagram says which one is meant (offering every 5-cell of the signature of the right type gave 272 options
