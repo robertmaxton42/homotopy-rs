@@ -1,44 +1,47 @@
-//! The identity of sheets, and where they end.
+//! The identity of sheets, and where they meet.
 //!
 //! A *sheet* at a position of the projection of a diagram (see
 //! [`Depths::sheets`](super::Depths::sheets)) is one singular height of what the position
 //! carries, and there is a cell there. The rewrite along an edge of the scaffold, between the
 //! fibres of two neighbouring positions, maps each height at the start to one at the end (its
-//! singular image). When the cell is the same at both ends it is the same sheet continuing, and
-//! when it is not, something happens there (a cell is formed from the sheets that meet at it, a
-//! line ends on a point). So a sheet is a class of (position, height) pairs that are joined by an
-//! edge and have the same cell, made with a union-find over the edges, and the number of a class
-//! is its [`SheetId`].
+//! singular image). A height that is carried *one to one* (by the shift, in no cone, or by a cone
+//! with a single source height) is the same sheet continuing, whatever the cells at either end:
+//! a surface, the lines and points that lie on it, and the lines where it begins or ends are
+//! one sheet. A height that a cone with several source heights takes to one is not carried one to
+//! one: the sources are different sheets that merge there (see below), and a cone with no source
+//! heights is a sheet beginning. So a sheet is a class of (position, height) pairs that are joined
+//! by a one to one edge, made with a union-find over the edges, and the number of a class is its
+//! [`SheetId`].
 //!
-//! This is what keeps the lines that meet at a 3-cell different sheets (they are different cells
-//! from it), and makes a line that lies along a wire one sheet from one end to the other, whatever
-//! the positions that it passes through do beside it.
+//! A line with a bead on it is one sheet, and so is a surface cut by a line along it; the lines
+//! that meet at a 3-cell are different sheets, which are merged at the cell.
 //!
 //! # Where sheets meet
 //!
 //! A *meeting* (see [`SheetBoundary`]) is at a point of the picture (a position with every
 //! coordinate singular, where the cells of the diagram are) and a height `z` there, and it is
-//! where several *distinct* sheets of a neighbouring position become one: a cone of the rewrite
-//! along an edge into the point that takes two or more heights of the neighbour's fibre to `z`,
-//! and whose source heights are not all the same sheet.
+//! where several *distinct* sheets of neighbouring positions become one. Let `M(p, z)` be the set
+//! of distinct sheets that the cones with two or more source heights along the edges into `(p, z)`
+//! take to `z`. It is a meeting when `M(p, z)` has two or more sheets, and no neighbour `q` with an
+//! edge `q -> p` carries a height `h` one to one into `z` with `M(q, h)` containing `M(p, z)`: the
+//! merge is new at the point, and not the continuation of a seam. A seam goes on through the point
+//! only if such neighbours are on both sides of it along one coordinate; if it comes in from one
+//! side only, it ends at the point (the vertex at the end of a line where two surfaces merge), and
+//! the point is a meeting.
 //!
-//! What is not a meeting, and was one in an earlier version that counted the edges that carry a
-//! height into `z` (three or more were "sheets meeting"):
+//! What is not a meeting:
 //!
 //! - A point of a wire that a sheet passes through, which is any point of a wire at a height where
 //!   something else happens. Its neighbours (the points beside it on the wire, and the regions
 //!   either side) each carry their one height into `z`, so that there are four of them, and no
 //!   two are heights of one fibre that are joined. Where the sheets beside the wire end on it
 //!   (two heights of the region, one of the wire) the cone does join them, at every point of the
-//!   wire, so it is also required that the sheet at `z` is at this point alone: if it is at the
-//!   neighbouring points of the wire too (the cell is the same there), it is the wire continuing
-//!   and nothing happens at the point.
+//!   wire, so `M` is the same sheets at the next point of the wire: the wire continuing, and
+//!   nothing happens at the point.
 //! - A diagram whose fibres have one height everywhere (`p` and `ε` of the tangent categories
 //!   project in the 2D view: a cell of the third coordinate with a line and a vertex in it). There
-//!   is one sheet; the line and the vertex are in it and not sheets of their own. The identity of
-//!   sheets (above) is made of the cell that is at the height, which is a different cell on the
-//!   line and at the vertex, so that their ids are different, but they are not different
-//!   *heights*, and a cone that joins heights is what a meeting is made of.
+//!   is one sheet; the line and the vertex are in it and not sheets of their own, and no cone
+//!   joins different heights.
 //!
 //! Where a sheet *begins or ends* is not marked: what can be seen of it from the heights alone
 //! is one neighbour that carries a height in, which is also what a line that stops at a vertex
@@ -59,11 +62,11 @@
 //! overlap on only a part of their length are one foremost and one behind along the whole of
 //! theirs, and not one front where it happens to be alone and the other where they meet.
 
-use homotopy_common::hash::FastHashMap;
+use homotopy_common::hash::{FastHashMap, FastHashSet};
 use petgraph::{graph::NodeIndex, unionfind::UnionFind, visit::EdgeRef};
 
 use super::{Coordinate, Depths};
-use crate::{common::SliceIndex, rewrite::RewriteN, Diagram, Generator, Height, Rewrite};
+use crate::{common::SliceIndex, rewrite::RewriteN, Diagram, Height, Rewrite};
 
 /// A sheet of the diagram that a [`Depths`] is for: the same at every position that it passes
 /// through (see the [module](self)). Only meaningful for the `Depths` that made it.
@@ -140,27 +143,33 @@ fn stratum_dimension<const N: usize>(position: &Coordinate<N>) -> usize {
         .count()
 }
 
-/// Calls `f` with each singular height of the source of the rewrite (of `size` heights) and the
-/// height of the target it goes to.
-fn for_each_image(size: usize, rewrite: &RewriteN, mut f: impl FnMut(usize, usize)) {
+/// Calls `f` with each singular height of the source of the rewrite (of `size` heights), the
+/// height of the target it goes to, and the number of source heights of the cone it is in (`None`
+/// for a height that is carried by the shift, in no cone, which is one to one).
+fn for_each_image(size: usize, rewrite: &RewriteN, mut f: impl FnMut(usize, usize, Option<usize>)) {
     // A height that is not in a cone goes to the height `shift` further on, where `shift` is
     // one less than the heights of the source for each cone before it.
     let (mut z, mut shift) = (0_usize, 0_isize);
     for cone in rewrite.cone_views() {
         while z < cone.source_start() {
-            f(z, z.saturating_add_signed(shift));
+            f(z, z.saturating_add_signed(shift), None);
             z += 1;
         }
         for covered in z..z + cone.source_len() {
-            f(covered, cone.target());
+            f(covered, cone.target(), Some(cone.source_len()));
         }
         z += cone.source_len();
         shift += 1 - cone.source_len() as isize;
     }
     while z < size {
-        f(z, z.saturating_add_signed(shift));
+        f(z, z.saturating_add_signed(shift), None);
         z += 1;
     }
+}
+
+/// Whether a height is carried one to one: by the shift, or by a cone with one source height.
+const fn one_to_one(cone: Option<usize>) -> bool {
+    matches!(cone, None | Some(1))
 }
 
 /// The edges of the scaffold that have a rewrite between fibres that have sheets.
@@ -191,31 +200,17 @@ impl<const N: usize> SheetData<N> {
             total += size;
         }
 
-        // The cell at each height.
-        let generators: Vec<Generator> = graph
-            .node_indices()
-            .flat_map(|n| match &graph[n].diagram {
-                Diagram::DiagramN(d) => d
-                    .singular_slices()
-                    .map(|slice| slice.max_generator().generator)
-                    .collect(),
-                Diagram::Diagram0(_) => vec![],
-            })
-            .collect();
-
         // Every edge carries each height of its source to one of its target.
         let mut union = UnionFind::new(total);
         if total > 0 {
             for (from, to, rewrite) in edges(depths) {
-                for_each_image(sizes[from.index()], rewrite, |z, image| {
-                    if image >= sizes[to.index()] {
+                for_each_image(sizes[from.index()], rewrite, |z, image, cone| {
+                    if image >= sizes[to.index()] || !one_to_one(cone) {
                         return;
                     }
-                    let (source, target) = (offsets[from.index()] + z, offsets[to.index()] + image);
-                    // It is the same sheet when it is the same cell.
-                    if generators[source] == generators[target] {
-                        union.union(source, target);
-                    }
+                    // It is the same sheet when the height is carried one to one, whatever the
+                    // cells at either end.
+                    union.union(offsets[from.index()] + z, offsets[to.index()] + image);
                 });
             }
         }
@@ -265,13 +260,10 @@ impl<const N: usize> SheetData<N> {
             }
         }
 
-        // Where sheets meet: the distinct sheets that the cones merging several heights of a
-        // neighbour take to a height of a point of the picture (and the first neighbour to).
+        // The distinct sheets that the cones merging several heights of a neighbour take to each
+        // (node, height), with the first neighbour to do so.
         let mut merging: FastHashMap<usize, (NodeIndex, Vec<Page>)> = FastHashMap::default();
         for (from, to, rewrite) in edges(depths) {
-            if stratum_dimension(&graph[to].key) != 0 {
-                continue;
-            }
             for cone in rewrite.cone_views() {
                 if cone.source_len() < 2 || cone.target() >= sizes[to.index()] {
                     continue;
@@ -286,32 +278,68 @@ impl<const N: usize> SheetData<N> {
                 }));
             }
         }
+        // The same sheet at two heights (a fold) is not several sheets: its nearest height is its
+        // depth.
+        for (_, sheets) in merging.values_mut() {
+            sheets.sort_unstable_by_key(|page| (page.sheet, page.depth));
+            sheets.dedup_by_key(|page| page.sheet);
+        }
+        // A merge is a continuation of a seam when neighbours carry a height one to one into it
+        // that merges all the same sheets. The seam goes on through the point only if it comes in from both sides along one coordinate:
+        // if it comes in from one side only, it ends at the point (a vertex at the end of a line
+        // where sheets merge), and the sheets are there, at the point, as much as anywhere.
+        let mut incoming: FastHashMap<(usize, usize), FastHashSet<usize>> = FastHashMap::default();
+        for (from, to, rewrite) in edges(depths) {
+            if stratum_dimension(&graph[to].key) != 0 {
+                continue;
+            }
+            for_each_image(sizes[from.index()], rewrite, |z, image, cone| {
+                if image >= sizes[to.index()] || !one_to_one(cone) {
+                    return;
+                }
+                let (source, target) = (offsets[from.index()] + z, offsets[to.index()] + image);
+                let (Some((_, theirs)), Some((_, ours))) =
+                    (merging.get(&source), merging.get(&target))
+                else {
+                    return;
+                };
+                if ours
+                    .iter()
+                    .all(|page| theirs.iter().any(|p| p.sheet == page.sheet))
+                {
+                    let differing: Vec<usize> = (0..N)
+                        .filter(|&i| graph[from].key[i] != graph[to].key[i])
+                        .collect();
+                    if let [coordinate] = differing[..] {
+                        incoming
+                            .entry((target, coordinate))
+                            .or_default()
+                            .insert(from.index());
+                    }
+                }
+            });
+        }
+        let continued: FastHashSet<usize> = incoming
+            .into_iter()
+            .filter(|(_, sides)| sides.len() >= 2)
+            .map(|((target, _), _)| target)
+            .collect();
         let mut merged = vec![0_usize; total];
         let mut boundaries = vec![];
         let mut boundaries_to = vec![vec![]; graph.node_count()];
         for n in graph.node_indices() {
+            if stratum_dimension(&graph[n].key) != 0 {
+                continue;
+            }
             for z in 0..sizes[n.index()] {
                 let at = offsets[n.index()] + z;
                 let Some((from, sheets)) = merging.get_mut(&at) else {
                     continue;
                 };
-                // The same sheet at two heights (a fold) is not several sheets: its nearest height
-                // is its depth.
-                sheets.sort_unstable_by_key(|page| (page.sheet, page.depth));
-                sheets.dedup_by_key(|page| page.sheet);
-                if sheets.len() < 2 {
+                if sheets.len() < 2 || continued.contains(&at) {
                     continue;
                 }
                 sheets.sort_unstable_by_key(|page| (std::cmp::Reverse(page.depth), page.sheet));
-                // Where the cell is the same as at the neighbours' it is a point of a wire that the
-                // sheet continues along, where the sheets beside the wire end on it, and nothing
-                // happens at the point: the sheet that they meet in is only at this one.
-                if places[ids[at].0 as usize]
-                    .iter()
-                    .any(|&(node, _)| node != n)
-                {
-                    continue;
-                }
                 merged[at] = sheets.len();
                 boundaries_to[n.index()].push(boundaries.len() as u32);
                 boundaries.push(SheetBoundary {

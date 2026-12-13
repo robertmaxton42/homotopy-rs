@@ -163,10 +163,10 @@ fn start_of_the_tangent_categories_project_is_shaded_for_the_sheets_the_hover_li
     assert!(surfaces > 20);
 }
 
-/// The same project: nine sheets meet at one vertex of `start`, one page each, from the back
-/// (depth 1: the three sheets of the wires that come from the top, with the two big ones beside)
-/// to the front (depth 0), and the wires that are on a sheet with others in front of it have an
-/// echo of that sheet: the five that come from the top, and not the one on the front page.
+/// The same project: two sheets meet at one vertex of `start`, one page each (the two surfaces,
+/// with the lines on them and along them in them): the back one (depth 1) and the front one
+/// (depth 0), and the wires that are on the back sheet have an
+/// echo of it (three of them), and none is on the front page.
 #[test]
 fn start_has_echoes_on_the_wires_of_the_sheets_behind_the_front_page_at_its_one_meeting() {
     let Ok(path) = std::env::var("HOMOTOPY_TANGENT_FIXTURE") else {
@@ -193,13 +193,13 @@ fn start_has_echoes_on_the_wires_of_the_sheets_behind_the_front_page_at_its_one_
         .iter()
         .map(|b| (b.to, b.branches))
         .collect();
-    assert_eq!(meetings, vec![(vertex, 9)]);
-    assert_eq!(depths.sheets_meeting_at(vertex), 9);
+    assert_eq!(meetings, vec![(vertex, 2)]);
+    assert_eq!(depths.sheets_meeting_at(vertex), 2);
 
     // The pages, from the back: by depth, the deepest first.
     let pages = depths.meeting_pages(vertex);
     let depths_of_pages: Vec<usize> = pages.iter().map(|p| p.depth).collect();
-    assert_eq!(depths_of_pages, vec![1, 1, 1, 1, 1, 0, 0, 0, 0]);
+    assert_eq!(depths_of_pages, vec![1, 0]);
 
     let wire = |i, j| {
         [
@@ -225,16 +225,13 @@ fn start_has_echoes_on_the_wires_of_the_sheets_behind_the_front_page_at_its_one_
         }
     }
     assert_eq!(at_the_vertex, 9);
-    assert_eq!(
-        echoes,
-        vec![wire(1, 1), wire(1, 2), wire(1, 4), wire(1, 5), wire(1, 6)]
-    );
+    assert_eq!(echoes, vec![wire(1, 4), wire(1, 5), wire(1, 6)]);
 }
 
-/// The right side of `start` is on a back sheet, and the left is not: where the hover lists
-/// `z₃=0 S5` (which something else is in front of at the wires beside it) and `z₃=1 S17`, the
-/// region is on S5, the sheet that is nearest, which is not foremost; where it lists `S14` first
-/// that is foremost.
+/// The right of the first column of `start` is on a back sheet, and the first column is not: there
+/// the hover lists the two surfaces `z₃=0` and `z₃=1`, each of which is in front of the other at
+/// some wires and behind it at others, so that neither is foremost and the region is on the one
+/// that is nearest, a back sheet; the first column has one sheet.
 #[test]
 fn the_right_side_of_start_is_on_a_back_sheet_and_the_left_is_not() {
     let Ok(path) = std::env::var("HOMOTOPY_TANGENT_FIXTURE") else {
@@ -254,13 +251,13 @@ fn the_right_side_of_start_is_on_a_back_sheet_and_the_left_is_not() {
     let depths = Depths::<2>::new(&diagram).unwrap();
     let region = |row: SliceIndex, column| [row, SliceIndex::Interior(Height::Regular(column))];
     let top = SliceIndex::Boundary(homotopy_core::Boundary::Target);
-    for column in [4, 5, 6, 7] {
+    for column in 1..8 {
         assert!(depths.on_back_sheet(region(top, column)), "R{column}");
     }
-    for column in [0, 1, 2, 3] {
+    for column in [0] {
         assert!(!depths.on_back_sheet(region(top, column)), "R{column}");
     }
-    // The wires leaving the vertex, which are drawn on the sheets in front, are not.
+    // The wires leaving the vertex are on one of the two surfaces, neither of which is foremost.
     let wire = [
         [
             SliceIndex::Interior(Height::Regular(1)),
@@ -271,7 +268,7 @@ fn the_right_side_of_start_is_on_a_back_sheet_and_the_left_is_not() {
             SliceIndex::Interior(Height::Singular(0)),
         ],
     ];
-    assert!(!depths.on_back_sheet(wire[0]));
+    assert!(depths.on_back_sheet(wire[0]));
     // The veil is made of the surfaces on the right, and fewer than all of them.
     let complex = make_complex::<2>(&diagram);
     let layout = Layout::<2>::new(&diagram).unwrap();

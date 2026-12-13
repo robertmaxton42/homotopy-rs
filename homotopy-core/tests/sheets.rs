@@ -178,11 +178,11 @@ fn sheet_ids<const N: usize>(depths: &Depths<N>, position: [SliceIndex; N]) -> V
         .collect()
 }
 
-/// Along every edge of the scaffold that `Depths` keeps, a height goes to the height of the same
-/// sheet if the cell is the same there, and to another if it is not. (Along those it leaves out,
-/// the diagonals, it does too unless the way round through the edges that are kept passes a
-/// height where the cell changes, which cuts the sheet: so they are not checked here, only for
-/// their cones, below.)
+/// Along every edge of the scaffold that `Depths` keeps, a height that is carried one to one (by
+/// the shift, or by a cone with a single source height) goes to the height of the same sheet,
+/// whatever the cells at either end. (Along those it leaves out, the diagonals, it does too unless
+/// the way round through the edges that are kept passes a height that is merged with others,
+/// which cuts the sheet: so they are not checked here, only for their cones, below.)
 fn check_identity<const N: usize>(name: &str, diagram: &DiagramN) -> usize {
     let diagram: Diagram = diagram.clone().into();
     let depths = Depths::<N>::new(&diagram).unwrap();
@@ -202,19 +202,17 @@ fn check_identity<const N: usize>(name: &str, diagram: &DiagramN) -> usize {
         };
         let (ids_from, ids_to) = (sheet_ids(&depths, from.key), sheet_ids(&depths, to.key));
         assert_eq!(ids_to.len(), target.size(), "{name} {:?}", to.key);
-        let (sheets_from, sheets_to) = (depths.sheets(from.key, &[]), depths.sheets(to.key, &[]));
-        for (z, image) in images(size, &edge.weight().rewrite) {
+        let images = images(size, &edge.weight().rewrite);
+        for &(z, image) in &images {
             edges_checked += 1;
-            let same_cell =
-                sheets_from[z].generator.generator == sheets_to[image].generator.generator;
-            // The same cell is the same sheet; a different one never is.
-            assert_eq!(
-                ids_from[z] == ids_to[image],
-                same_cell,
-                "{name}: height {z} of {:?} and height {image} of {:?}",
-                from.key,
-                to.key,
-            );
+            let carried_alone = images.iter().filter(|&&(_, i)| i == image).count() == 1;
+            if carried_alone {
+                assert_eq!(
+                    ids_from[z], ids_to[image],
+                    "{name}: height {z} of {:?} and height {image} of {:?}",
+                    from.key, to.key,
+                );
+            }
         }
     }
     edges_checked

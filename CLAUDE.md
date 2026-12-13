@@ -692,15 +692,19 @@ indicator: see "Laying out diagrams" below.
     over the edges of the scaffold (1 to 60 microseconds on the examples).
     - *Identity*: a union-find over (position, singular height) pairs, joined along every edge of the
       scaffold `Depths` keeps by the singular image of the rewrite (`cone_views`, `for_each_image`: each height
-      of the source goes to one of the target; a cone with several source heights takes them all to one),
-      **when the cell (`max_generator().generator`) is the same at both ends**. A different cell means
-      something happens there (surfaces end on a line, lines meet at a 3-cell), so the associator's four lines
-      and its 3-cell point are different sheets, and a line is one sheet along all of its length whatever
-      its neighbours do (checked in the browser: the 2-cell `m` has the same `S9` at `[T,S0]` and `[R1,S0]`).
-      Tried first and dropped: joining everything that is carried one to one and cutting only where three or
-      more heights are carried into one: that cut every line that has surfaces ending on it (a line is a
-      junction of the surfaces at every one of its positions) into one sheet per position. A cup is then two
-      sheets (the two arms) and the cell of the cup between them.
+      of the source goes to one of the target, and says whether it was carried by the shift or by a cone and the
+      cone's `source_len()`), **when the height is carried one to one**: by the shift (in no cone) or by a cone
+      with one source height, whatever the cells at either end. So a surface, the lines and points that lie on
+      it (`X` on `𝒟`) and the lines where it begins or ends (`U`, `U⁻¹` for `𝒞`) are one sheet, and a line
+      with a bead on it too. Never joined across a cone with `source_len() >= 2` (sheets merging: the sources
+      stay distinct, which is what a meeting is) or `0` (a sheet beginning); the merged height is joined to what
+      is carried into it one to one from other neighbours. Before, heights were joined only when the cell
+      (`max_generator().generator`) was the same at both ends, which cut a surface in pieces at every line on or
+      bounding it (user's `branch_point.hom`, a 3-diagram with two surfaces: six pages at the vertex, two
+      expected). An earlier attempt at joining one to one was dropped because it went with a rule for meetings
+      that counted neighbouring positions; the rule below does not. Tested: `homotopy-model/tests/sheet_meetings.rs`
+      (`a_surface_with_lines_on_and_along_it_is_one_sheet`, on `tests/fixtures/branch_point.hom`, always runs),
+      `homotopy-core/tests/sheets.rs` (`sheets_have_the_same_identity_along_every_edge`: one to one gives one id).
     - *Foremost*: the sheet is not hidden by another anywhere (`hidden == 0`), or is the drawn one at more of
       the positions it shares with others than it is hidden at. A sheet alone everywhere is foremost; of two
       strands that overlap on only a part of their length (`crossing`, `half_braid`) one is foremost along
@@ -711,17 +715,25 @@ indicator: see "Laying out diagrams" below.
       sheet information is lost: such an edge is a sparse identity then an edge of the last coordinate, which
       is kept. Tested against the scaffold with every edge (`leaving_out_regular_slices_loses_no_unit_cone`).
       Identity is checked on kept edges only: across the diagonals it differs where the way round passes a
-      junction, which cuts the sheet.
+      height that is merged with others, which cuts the sheet.
   - **Where sheets meet: stacks of pages and echoes** (`Depths::sheet_boundaries`, `sheets_meeting_at`, `meeting_pages`,
     `echo_sheet`;
     `homotopy-graphics/src/svg/marks.rs` for the geometry; `diagram_svg/marks.rs`; setting *Show where sheets meet
     (fans and echoes)*, still `sheet_outlines`, on by default; workspace diagram only). Only at *points* of the
     picture (every coordinate singular: where the cells are). **A meeting is where several distinct sheets of
-    a neighbouring position become one**: a height `z` at a point that an edge into it takes two or more
-    heights of one neighbour's fibre to (a cone with `source_len() >= 2`), whose source heights are at least two
-    distinct `SheetId`s, **and** whose own sheet is at this position alone (`places(id)`: no other position has
-    the cell). `SheetBoundary { from, to, z, sheet, branches, pages }`, `branches` the distinct sheets merged (the 3-cell
-    of the associator: 5, the vertex of `start`: 9) and `pages` which, see below; `Sheet::merges` is the same per height; there is no
+    neighbouring positions become one**: `M(p, z)` is the set of distinct `SheetId`s that cones with
+    `source_len() >= 2` along edges into `(p, z)` carry into `z` (made for every node). A point `p` and height
+    `z` is a meeting iff `|M(p, z)| >= 2` and no neighbour `q` with an edge `q -> p` carries some height `h`
+    one to one into `z` with `M(q, h)` containing `M(p, z)`: the merge is new at the point and not the
+    continuation of a seam (a wire whose side sheets end on it merges the same sheets at every point of
+    the wire). **Refinement found on the fixture**: with the rule as first stated, the one vertex of `start` was
+    not a meeting, because it sits at the end of such a seam (the wire below it merges the same two surfaces and
+    carries the height into it one to one; on the other side of the vertex there is one sheet, and no merge). So
+    a seam goes on through the point only if the neighbours that continue it are on *both* sides along one
+    coordinate (two distinct `q` whose keys differ from the point's in that one coordinate); one side only is
+    where the seam ends, and the point is a meeting. It used to be "and the sheet at `z` is at this position alone" (`places`), which does not work
+    once the merged height is joined to its neighbours one to one. `SheetBoundary { from, to, z, sheet, branches, pages }`, `branches` the distinct sheets merged (the 3-cell
+    of the associator: 5, the vertex of `start`: 2, after the change to identity of sheets described above; it was 9) and `pages` which, see below; `Sheet::merges` is the same per height; there is no
     `SheetBoundaryKind` any more.
     - **Why it was wrong before** (user, on the workspace and on `p`/`ε`: "every vertex on overlapping sheets is
       marked", "that screenshot is of p, which has only one sheet"). The rule was "three or more edges carry a
@@ -733,8 +745,8 @@ indicator: see "Laying out diagrams" below.
       the vertex "merged" three of them although no edge joins two heights. A cone that joins heights is what a
       meeting is made of. The second condition is for what that leaves: where the sheets beside a wire end on it
       (two heights in the region, one on the wire) the cone joins them at every point of the wire, including the
-      ones at the heights where something else happens; the wire's sheet is the same cell at the next point, so it
-      is not at this one alone, and nothing happens here. Tested on the tangent categories project
+      ones at the heights where something else happens; the wire's neighbouring point merges the same sheets, so
+      the merge is a continuation, and nothing happens here. Tested on the tangent categories project
       (`homotopy-model/tests/sheet_meetings.rs`, with `HOMOTOPY_TANGENT_FIXTURE`; skipped without): `p` and `ε`
       have none and no echoes; the workspace has one (at its one dot, `[S0,S0]`); the target of the definition of
       `T(Tp)₍₂₎ → (T²p)₍₂₎` (a diagram of the shape of the user's, 3 dots and 2 more) has exactly one at each of
@@ -773,12 +785,12 @@ indicator: see "Laying out diagrams" below.
       fan (`SheetMarks::fan_look`): what is drawn is the pages from the back up to and including its page, which is
       then the top of the stack (its rim is stronger, `sheet-mark--chosen`). A choice that is not a page of the fan
       changes nothing there, and with none all pages show. With more than `MAX_PAGES` the pages drawn are the last
-      four of those left, so that the geometry of a page is by its *rank among the pages drawn* (and `start`'s
-      nine, with nothing chosen, show the four nearest: S5, S11, S13, S15; choosing S5 shows S16, S18, S20, S5;
-      choosing S10 shows S6, S10). **Like the dimming and the highlight, it is done to the elements that are
+      four of those left, so that the geometry of a page is by its *rank among the pages drawn* (`start`'s vertex has two
+      pages now, so nothing is left out there; with nine, as before the identity of sheets was by one to one
+      carrying, the four nearest were drawn). **Like the dimming and the highlight, it is done to the elements that are
       there** (`DiagramSvg::apply_marks`, from `rendered`, `refresh` and `leave`: `d` and attributes written
       directly, only when they changed; the diagram does not render again). `SheetMarks::{fan_look, echo_look}` are
-      pure (unit-tested natively); the fans have `data-fan`/`data-sheets` ("S5 S11 S13 S15", for tests) and the
+      pure (unit-tested natively); the fans have `data-fan`/`data-sheets` ("S2 S3" at `start`, for tests) and the
       echoes `data-echo`/`data-sheet`.
     - **Echoes** (`Depths::echo_sheet(wire)`), only on the wires that leave a meeting: the wire (a segment between a
       meeting and the position beside it) is on the sheet that is drawn at the position beside the point
@@ -797,18 +809,15 @@ indicator: see "Laying out diagrams" below.
       One echo for each wire (it used to be one copy for each step behind: `MAX_ECHOES` and `Depths::echoes` are
       gone, the depth is now the page). With a choice (above) the echoes of the sheets whose pages vanished are hidden
       (`display="none"`), the others begin at the page they have *now* and run under the pages left in front. On the
-      associator one wire has one; at `start`'s vertex five (S11, S13 on the pages drawn, S16, S18, S20 behind them:
-      the page of S15, the front, has none), of which with nothing chosen the last three are hidden for want of a
-      page. **They are under the wires too** (user: the echo "is visible over the top wire" where a wire braids in
+      associator one wire has one; at `start`'s vertex three (the wires on the back surface; the front surface's page has none). **They are under the wires too** (user: the echo "is visible over the top wire" where a wire braids in
       front): the layer is under every wire and vertex, so a wire that crosses an echo hides it, whichever of the two
       is in front (wires hide each other by masks, not by the order they are drawn in, so no echo can be put "just
       under its wire").
     The tooltip says "sheets merge or split here" at a meeting. Gaps: where several wires leave in nearly one
-    direction (the three at `start`) their echoes overlap; an echo of a front wire is also hidden by a wire behind
-    it that crosses it (rare: within 36px of the vertex); the 3D view has none; a meeting where an `N`-fold
-    merging cone is at a position that is also a vertex of the same cell elsewhere (a cell that appears at two
-    points of the picture and is joined by an edge) is not marked, which is the price of "this sheet is here
-    alone".
+    direction (the three echoes at `start`) they overlap; an echo of a front wire is also hidden by a wire behind
+    it that crosses it (rare: within 36px of the vertex); the 3D view has none; a merge that a neighbour already
+    has, with all the same sheets carried one to one into the height, is taken for the continuation of a seam and
+    not marked (two vertices of one cell next to each other in the picture).
   - **Highlighting a sheet** (`diagram_svg/sheet_highlight.rs`; `Depths::sheet_places`, `sheet_ids_at`). The
     current sheet of the stack under the pointer (the one chosen with Shift+wheel, `[`/`]`, Tab, or the
     default; the outer sheet when one is fixed) is highlighted over the whole diagram, wherever it is: the
@@ -867,10 +876,10 @@ indicator: see "Laying out diagrams" below.
     above). **The sheet drawn at a position** is `node_depth`'s height of its fibre for wires and vertices, and for
     the positions that have no depth, the regions (their surface is one colour for the whole fibre, the max
     generator, so nothing is drawn at a height), the *nearest* sheet, `z = 0`: the one the hover lists first and
-    calls current. (That is why the right of `start` is veiled: its regions have the large passive layer S5 at
-    `z₃=0`, which something else is in front of at the wires beside it, so it is never foremost; on the left the
-    first is the foremost patch S14. The wires drawn on the right are on the foremost sheets S16, S18, S20, so
-    they are not veiled: the picture is a veiled background with crisp wires in front of it.) **One overlay path for
+    calls current. (Since sheets are joined one to one, `start` has three sheets: one in its first column and two surfaces in the
+    rest, each of which is in front of the other at some wires and behind it at others, so neither is foremost and
+    everything past the first column is on a back sheet, wires included; before, the right side was a large layer
+    that something was in front of and the wires on it were on foremost sheets, so only the regions were veiled.) **One overlay path for
     the surfaces**: the visible triangles on a back sheet, merged as the surfaces of the drawing are (outlines, so no
     seams: `merged_surfaces`, with `orient_surface`), made once when the diagram is prepared (`PreparedDiagram::veil`,
     with the shading: `Overlays { shade, veil }`, a change of either prepares again), a white fill at 0.3
@@ -883,20 +892,13 @@ indicator: see "Laying out diagrams" below.
     (`on_back_sheet` is false for a sheet that is alone wherever it is). Gaps: the 3D view has none; a region's
     "drawn sheet" is a convention (the nearest), not something the projection draws; the surfaces of a placeholder
     are veiled over their hatching.
-  - **Why hovering at the right of `start` highlights a whole sheet** (user: "hovering over a 2-cell on the top
+  - **Why hovering at the right of `start` highlighted a whole sheet** (user: "hovering over a 2-cell on the top
     sheet/on the left gets me exactly that 2-cell, but on the bottom sheet/on the right gets me the entire bottom
-    sheet"; the project's `start`, `@ T,R3` lists `z₃=0 S14 FRONT` and `z₃=1 S10`, `@ T,R5` lists `z₃=0 S5` and
-    `z₃=1 S17 FRONT`). Not a bug in the identity or the highlight. A sheet is a connected surface of one cell in 3D,
-    and in each of those regions there are two, a small patch of the cell (S14 on the left, S17 on the right: two
-    regions each) and a large layer that the patch lies against (S10 on the left,
-    14 positions, S5 on the right, 22 positions, the whole right side). The tooltip's current row, and so the
-    highlight, is the one that is *drawn* (`front`) where there is a drawn depth, and where there is none (every
-    region) the first, `z = 0`. In the left region the first is the patch; in the right region the first is the large
-    layer, because there the patch is at `z₃=1`. So the highlight is right in both and the asymmetry is which of the
-    two is nearest, which is what the veil now shows (the right side is veiled: the nearest layer there is a back sheet).
-    The foremost (FRONT) patch is one step of Shift+wheel away. Making the default the foremost one is a one line change
-    in `Stack::new` if the hover should show the small patch on both sides; it was not done, so that the current row and
-    the veil agree.
+    sheet"). With identity by cell, in the regions there were two sheets of the one cell, a small patch and a large
+    layer it lies against, and the current row was the nearest, a patch on the left and the large layer on the
+    right. With identity by one to one carrying the surfaces are whole (two in all, `start` has three sheets), so
+    the hover on a region at the right lists the two surfaces and highlights the nearest of them over the whole
+    diagram, as it does anywhere. `Stack`'s default is still the one drawn, else the nearest.
   - **The heuristic** (off by default; `InferenceLimits::narrow_to_sheet`, setting *Heuristic: infer instances
     only from cells near the chosen sheet*, kept with the inference settings): with a sheet chosen, the pool of
     cells for the replacements of placeholders (`Pool::new` in `AttachOptionsJob::new`) is the generators in
@@ -943,8 +945,9 @@ indicator: see "Laying out diagrams" below.
     `Stack` lists the sheets of the shapes of one kind (the regions behind a wire cannot be chosen). Identity of
     sheets (`SheetId`) is only followed for the first coordinate after the position's (the sheets inside a
     sheet have none and are never `foremost`); sheets of the same cell that are never linked by an edge stay
-    different sheets (two separate wires of one generator), and one that is cut by a different cell on it is two
-    (a line with a bead on it is `S1`, the bead, `S2`); "front" is a count (hidden at more positions than drawn),
+    different sheets (two separate wires of one generator), and sheets that are carried into one another only
+    through a merging cone stay different (they are what meets there)
+    (a line with a bead on it, or a surface with a line on it, is one sheet); "front" is a count (hidden at more positions than drawn),
     so two strands that cross over each other in turn are one front and one behind, or neither, by their
     majority; `Stack`'s default sheet is still the one drawn (`front`, else the nearest: see "Why hovering at the right of
     `start`"), not the foremost one; the fans and echoes mark

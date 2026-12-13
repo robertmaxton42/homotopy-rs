@@ -142,3 +142,71 @@ fn a_generator_has_meetings_at_its_vertex_at_most() {
     }
     assert!(with > 10, "{with} generators have a meeting");
 }
+
+/// A project with two surfaces in the 3D picture: `𝒟`, with the line `X` lying on it, and `𝒞`,
+/// which begins at the line `U` and ends at `U⁻¹`; the 3-cell is the one vertex of the picture.
+/// A surface, the lines on it and the lines it begins and ends at are one sheet, so two sheets
+/// meet at the vertex and the stack there has two pages, not one for each line.
+#[test]
+fn a_surface_with_lines_on_and_along_it_is_one_sheet() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/branch_point.hom"
+    ))
+    .unwrap();
+    let mut state = Proof::default();
+    state.update(&Action::ImportProof(bytes.into())).unwrap();
+    let named = |name: &str| {
+        state
+            .signature
+            .iter()
+            .find(|info| info.name == name)
+            .unwrap()
+            .generator
+    };
+    let (d, c) = (named(r"$\mathcal{D}$"), named(r"$\mathcal{C}$"));
+    let (x, u) = (
+        named(r"$X : \mathcal{D}$"),
+        named(r"$U : \star \Rightarrow\mathcal{C}$"),
+    );
+    let diagram = &state.workspace.as_ref().unwrap().diagram;
+    assert_eq!(diagram.dimension(), 3);
+    let depths = Depths::<2>::new(diagram).unwrap();
+
+    // The sheets that each cell is in, over the whole picture.
+    let mut of_cell: homotopy_common::hash::FastHashMap<_, std::collections::BTreeSet<_>> =
+        Default::default();
+    for (simplex, _) in make_complex::<2>(diagram) {
+        let Simplex::Point([position]) = simplex else {
+            continue;
+        };
+        for sheet in depths.sheets(position, &[]) {
+            of_cell
+                .entry(sheet.generator.generator)
+                .or_default()
+                .insert(sheet.id.unwrap());
+        }
+    }
+    let one = |cell| {
+        let ids = &of_cell[&cell];
+        assert_eq!(ids.len(), 1, "{cell:?}: {ids:?}");
+        *ids.iter().next().unwrap()
+    };
+    let surface_d = one(d);
+    assert_eq!(one(x), surface_d, "X lies on D");
+    let surface_c = one(c);
+    assert_eq!(one(u), surface_c, "U and its inverse bound C");
+    assert_ne!(surface_c, surface_d);
+    assert_eq!(depths.sheet_count(), 2);
+
+    // One meeting, at the vertex, of the two surfaces: C behind, D in front.
+    let boundaries = depths.sheet_boundaries();
+    assert_eq!(boundaries.len(), 1);
+    assert_eq!(boundaries[0].to, vertex(0, 0));
+    let pages: Vec<_> = boundaries[0]
+        .pages
+        .iter()
+        .map(|page| (page.sheet, page.depth))
+        .collect();
+    assert_eq!(pages, vec![(surface_c, 1), (surface_d, 0)]);
+}
