@@ -66,7 +66,7 @@ use homotopy_common::hash::{FastHashMap, FastHashSet};
 use petgraph::{graph::NodeIndex, unionfind::UnionFind, visit::EdgeRef};
 
 use super::{Coordinate, Depths};
-use crate::{common::SliceIndex, rewrite::RewriteN, Diagram, Height, Rewrite};
+use crate::{common::SliceIndex, rewrite::RewriteN, Diagram, Generator, Height, Rewrite};
 
 /// A sheet of the diagram that a [`Depths`] is for: the same at every position that it passes
 /// through (see the [module](self)). Only meaningful for the `Depths` that made it.
@@ -126,6 +126,13 @@ pub(super) struct SheetData<const N: usize> {
     merged: Vec<usize>,
     /// Whether each sheet is foremost.
     foremost: Vec<bool>,
+    /// The *piece* of each (node, height): the class of the older notion of identity, which joins
+    /// a height along an edge only when the cell is the same at both ends (so a surface is cut
+    /// at every line on or bounding it). Separate from the sheets: only the fading of wires and
+    /// vertices uses it (see `Depths::on_back_piece`).
+    pieces: Vec<u32>,
+    /// Whether each piece is foremost (by the same rule as for sheets).
+    piece_foremost: Vec<bool>,
     boundaries: Vec<SheetBoundary<N>>,
     /// For each node, the boundaries that are at it.
     boundaries_to: Vec<Vec<u32>>,
@@ -185,6 +192,43 @@ fn edges<const N: usize>(
         })
 }
 
+fn ids_as_numbers(ids: &[SheetId]) -> Vec<u32> {
+    ids.iter().map(|id| id.0).collect()
+}
+
+/// Whether each class (of `count`, numbered in `classes`, one for each (node, height)) is
+/// foremost: it is never hidden by another height at a position that draws one of the heights,
+/// or it is the drawn one at more of those positions than it is hidden at (see the module).
+fn foremost_of<const N: usize>(
+    depths: &Depths<N>,
+    offsets: &[usize],
+    sizes: &[usize],
+    classes: &[u32],
+    count: usize,
+) -> Vec<bool> {
+    let mut visible = vec![0_u32; count];
+    let mut hidden = vec![0_u32; count];
+    for n in depths.graph.node_indices() {
+        let (start, size) = (offsets[n.index()], sizes[n.index()]);
+        let Some(front) = depths.node_depths[n].filter(|&d| size >= 2 && d < size) else {
+            continue;
+        };
+        for z in 0..size {
+            let id = classes[start + z] as usize;
+            if z == front {
+                visible[id] += 1;
+            } else {
+                hidden[id] += 1;
+            }
+        }
+    }
+    visible
+        .iter()
+        .zip(&hidden)
+        .map(|(&v, &h)| h == 0 || v > h)
+        .collect()
+}
+
 impl<const N: usize> SheetData<N> {
     #[allow(clippy::cognitive_complexity)]
     pub(super) fn build(depths: &Depths<N>) -> Self {
@@ -231,27 +275,54 @@ impl<const N: usize> SheetData<N> {
             .collect();
 
         // Which sheets are foremost: see the module.
-        let mut visible = vec![0_u32; count as usize];
-        let mut hidden = vec![0_u32; count as usize];
-        for n in graph.node_indices() {
-            let (start, size) = (offsets[n.index()], sizes[n.index()]);
-            let Some(front) = depths.node_depths[n].filter(|&d| size >= 2 && d < size) else {
-                continue;
-            };
-            for z in 0..size {
-                let id = ids[start + z].0 as usize;
-                if z == front {
-                    visible[id] += 1;
-                } else {
-                    hidden[id] += 1;
-                }
+        let foremost = foremost_of(
+            depths,
+            &offsets,
+            &sizes,
+            &ids_as_numbers(&ids),
+            count as usize,
+        );
+
+        // Pieces: joined along every edge where the height is carried (by a cone with several
+        // sources too) and the cell is the same at both ends.
+        let generators: Vec<Generator> = graph
+            .node_indices()
+            .flat_map(|n| match &graph[n].diagram {
+                Diagram::DiagramN(d) => d
+                    .singular_slices()
+                    .map(|slice| slice.max_generator().generator)
+                    .collect(),
+                Diagram::Diagram0(_) => vec![],
+            })
+            .collect();
+        let mut piece_union = UnionFind::new(total);
+        if total > 0 {
+            for (from, to, rewrite) in edges(depths) {
+                for_each_image(sizes[from.index()], rewrite, |z, image, _| {
+                    if image >= sizes[to.index()] {
+                        return;
+                    }
+                    let (source, target) = (offsets[from.index()] + z, offsets[to.index()] + image);
+                    if generators[source] == generators[target] {
+                        piece_union.union(source, target);
+                    }
+                });
             }
         }
-        let foremost = visible
+        let piece_labels = piece_union.into_labeling();
+        let mut piece_numbers = vec![u32::MAX; total];
+        let mut piece_count = 0_u32;
+        let pieces: Vec<u32> = piece_labels
             .iter()
-            .zip(&hidden)
-            .map(|(&v, &h)| h == 0 || v > h)
+            .map(|&class| {
+                if piece_numbers[class] == u32::MAX {
+                    piece_numbers[class] = piece_count;
+                    piece_count += 1;
+                }
+                piece_numbers[class]
+            })
             .collect();
+        let piece_foremost = foremost_of(depths, &offsets, &sizes, &pieces, piece_count as usize);
 
         let mut places = vec![vec![]; count as usize];
         for n in graph.node_indices() {
@@ -359,6 +430,8 @@ impl<const N: usize> SheetData<N> {
             ids,
             merged,
             foremost,
+            pieces,
+            piece_foremost,
             boundaries,
             boundaries_to,
             places,
@@ -389,6 +462,15 @@ impl<const N: usize> SheetData<N> {
 
     pub(super) const fn count(&self) -> usize {
         self.foremost.len()
+    }
+
+    /// Whether the piece of the height `z` at `node` is foremost (`true` if there is no such height).
+    pub(super) fn piece_foremost(&self, node: NodeIndex, z: usize) -> bool {
+        if z >= self.sizes[node.index()] {
+            return true;
+        }
+        let piece = self.pieces[self.offsets[node.index()] + z] as usize;
+        self.piece_foremost.get(piece).copied().unwrap_or(true)
     }
 
     pub(super) fn foremost(&self, id: SheetId) -> bool {

@@ -701,39 +701,60 @@ fn the_pages_of_a_meeting_are_its_sheets_from_the_back_to_the_front() {
     assert!(checked >= 3, "{checked} meetings");
 }
 
-/// A position is on a back sheet if the sheet drawn there (the one marked so, or, where none is
-/// drawn, the nearest) is not foremost; it is the same notion as `Sheet::foremost`.
+/// A rear region (the veil is for it) is a region with at least two sheets, and nothing else is: a
+/// position with a depth (wires, vertices) never is. Where a region is not rear, the informative
+/// positions around it (those that draw one of its sheets) are all drawn on its nearest sheet.
 #[test]
-fn a_position_is_on_a_back_sheet_if_the_sheet_drawn_there_is_not_foremost() {
-    let (mut back, mut front) = (0, 0);
+fn only_regions_with_several_sheets_are_rear_regions() {
+    let (mut rear, mut front) = (0, 0);
     for (name, diagram) in examples_in_2d() {
         let diagram: Diagram = diagram.into();
         let depths = Depths::<2>::new(&diagram).unwrap();
         for (simplex, _) in make_complex::<2>(&diagram) {
             let position = simplex[0];
             let sheets = depths.sheets(position, &[]);
-            let drawn = sheets.iter().find(|s| s.front).or_else(|| sheets.first());
-            assert_eq!(
-                depths.drawn_sheet(position),
-                drawn.and_then(|s| s.id),
-                "{name}: {position:?}"
-            );
-            assert_eq!(
-                depths.on_back_sheet(position),
-                drawn.is_some_and(|s| !s.foremost),
-                "{name}: {position:?}"
-            );
-            if depths.on_back_sheet(position) {
-                back += 1;
+            if depths.rear_region(position) {
+                rear += 1;
+                assert!(sheets.len() >= 2, "{name}: {position:?}");
+                assert!(
+                    depths.node_depth(position).is_none(),
+                    "{name}: {position:?}"
+                );
             } else {
                 front += 1;
             }
+            if depths.node_depth(position).is_some() || sheets.len() < 2 {
+                assert!(!depths.rear_region(position), "{name}: {position:?}");
+            }
         }
     }
-    assert!(
-        back > 0 && front > back,
-        "{back} on a back sheet, {front} not"
-    );
+    assert!(rear > 0 && front > rear, "{rear} rear, {front} not");
+}
+
+/// A diagram with one sheet everywhere has no rear region.
+#[test]
+fn a_diagram_with_one_sheet_everywhere_has_no_rear_region() {
+    let mut checked = 0;
+    for (name, diagram) in examples_in_2d() {
+        let diagram: Diagram = diagram.into();
+        let depths = Depths::<2>::new(&diagram).unwrap();
+        let positions: Vec<_> = make_complex::<2>(&diagram)
+            .into_iter()
+            .map(|(simplex, _)| simplex[0])
+            .collect();
+        if positions.iter().all(|&p| depths.sheets(p, &[]).len() <= 1) {
+            checked += 1;
+            assert!(positions.iter().all(|&p| !depths.rear_region(p)), "{name}");
+        }
+    }
+    // A 2-diagram (one sheet: the whole thing is one fibre of one height at most).
+    let diagram: Diagram = examples::scalar().1.into();
+    let depths = Depths::<2>::new(&diagram).unwrap();
+    for (simplex, _) in make_complex::<2>(&diagram) {
+        assert!(!depths.rear_region(simplex[0]));
+        checked += 1;
+    }
+    assert!(checked > 0);
 }
 
 #[test]
@@ -761,4 +782,103 @@ fn the_associator_has_one_vertex_where_five_pages_meet_and_one_wire_has_an_echo(
     assert!(at + 1 < pages.len());
     // Nowhere else do sheets meet.
     assert_eq!(depths.sheets_meeting_at([Boundary::Source.into(); 2]), 0);
+}
+
+/// Wires and vertices are faded when they are on a piece (the older identity of sheets, which
+/// joins a height only where the cell is the same) that is not foremost: in a braid, the strand
+/// that is behind along its whole length.
+#[test]
+fn the_strand_behind_in_a_braid_is_faded() {
+    use homotopy_core::{
+        complex::{make_complex, Simplex},
+        Direction,
+    };
+    let (sig, s) = examples::scalar();
+    let three_wires = s
+        .attach(&s, Boundary::Target, &[])
+        .unwrap()
+        .attach(&s, Boundary::Target, &[])
+        .unwrap()
+        .identity();
+    let over_left = three_wires
+        .identity()
+        .contract(
+            Boundary::Target.into(),
+            &mut [Height::Regular(0)],
+            0,
+            Direction::Forward,
+            1,
+            Some(homotopy_core::Bias::Lower),
+            &sig,
+        )
+        .unwrap()
+        .target();
+    let double = over_left
+        .clone()
+        .identity()
+        .contract(
+            Boundary::Target.into(),
+            &mut [Height::Singular(0)],
+            0,
+            Direction::Forward,
+            1,
+            Some(homotopy_core::Bias::Higher),
+            &sig,
+        )
+        .unwrap()
+        .target();
+    let mut faded = vec![];
+    let double_lower = over_left
+        .clone()
+        .identity()
+        .contract(
+            Boundary::Target.into(),
+            &mut [Height::Singular(0)],
+            0,
+            Direction::Forward,
+            1,
+            Some(homotopy_core::Bias::Lower),
+            &sig,
+        )
+        .unwrap()
+        .target();
+    let all: Vec<(&str, Diagram)> = [
+        ("over_left", over_left),
+        ("double", double),
+        ("double_lower", double_lower),
+    ]
+    .into_iter()
+    .chain(
+        examples_in_2d()
+            .into_iter()
+            .map(|(name, diagram)| (name, diagram.into())),
+    )
+    .collect();
+    for (name, diagram) in all {
+        if diagram.dimension() != 3 {
+            continue;
+        }
+        let depths = Depths::<2>::new(&diagram).unwrap();
+        let (mut count, mut wires) = (0, 0);
+        for (simplex, _) in make_complex::<2>(&diagram) {
+            let position = simplex[0];
+            if matches!(simplex, Simplex::Wire(_) | Simplex::Point(_))
+                && depths.on_back_piece(position)
+            {
+                count += 1;
+                wires += usize::from(matches!(simplex, Simplex::Wire(_)));
+            }
+            if matches!(simplex, Simplex::Surface(_)) {
+                assert!(!depths.on_back_piece(position), "{name}");
+            }
+        }
+        faded.push((name, count, wires));
+    }
+    eprintln!("{faded:?}");
+    // Simplices (wires and points of the complex, counted at each position) of the strand behind:
+    // the braid has some, and the double braid more; the diagrams with no braid have none.
+    let count = |wanted: &str| faded.iter().find(|f| f.0 == wanted).unwrap().1;
+    assert_eq!(count("over_left"), 8, "{faded:?}");
+    assert_eq!(count("double"), 16, "{faded:?}");
+    assert_eq!(count("associator"), 0, "{faded:?}");
 }

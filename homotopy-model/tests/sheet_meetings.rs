@@ -210,3 +210,37 @@ fn a_surface_with_lines_on_and_along_it_is_one_sheet() {
         .collect();
     assert_eq!(pages, vec![(surface_c, 1), (surface_d, 0)]);
 }
+
+/// The veil on the user's `branch_point.hom`: the region of the surface `C` behind `D` (two
+/// heights, `D` at 0 and `C` at 1, bordered by the wires of `U` and its inverse, which are drawn on
+/// `C`) is rear, and the regions where there is only `D` are not.
+#[test]
+fn the_region_of_the_surface_behind_is_veiled_and_the_regions_of_one_sheet_are_not() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/branch_point.hom"
+    ))
+    .unwrap();
+    let mut state = Proof::default();
+    state.update(&Action::ImportProof(bytes.into())).unwrap();
+    let diagram = &state.workspace.as_ref().unwrap().diagram;
+    let depths = Depths::<2>::new(diagram).unwrap();
+    let (mut rear, mut one_sheet, mut others) = (0, 0, 0);
+    for (simplex, _) in make_complex::<2>(diagram) {
+        let position = simplex[0];
+        let n = depths.sheet_ids_at(position).len();
+        if depths.node_depth(position).is_some() {
+            assert!(!depths.rear_region(position), "{position:?}");
+        } else if n >= 2 {
+            // The region with two heights: C behind D.
+            assert!(depths.rear_region(position), "{position:?}");
+            rear += 1;
+        } else {
+            assert!(!depths.rear_region(position), "{position:?}");
+            one_sheet += 1;
+        }
+        others += 1;
+    }
+    assert!(rear > 0, "{rear} rear regions");
+    assert!(one_sheet > 0 && others > rear);
+}

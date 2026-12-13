@@ -868,30 +868,45 @@ indicator: see "Laying out diagrams" below.
     whose surfaces all have as many sheets has no steps. On by default; the exports (`GraphicElement::build`) do
     not shade. Gaps: a CSS filter per shaded path (one per generator and step, not per surface); the 3D
     view is not shaded; a surface whose sheets are all hidden by a wire is still counted.
-  - **The veil: what is on a back sheet** (`Depths::drawn_sheet`, `on_back_sheet`, `GraphicElement::merged_surfaces`,
-    `build_placed`, `DiagramSvg::view_sheet_veil`, `data-veiled`; its own setting *Veil what is on a back sheet*,
-    `sheet_veil`, on by default, workspace diagram only; user after PR #15: "in `start`, the entire right side of
-    the diagram is actually on a back sheet. It'd be good to indicate that somehow; a translucent overlay,
-    perhaps"). A position is *on a back sheet* when the sheet drawn there is not foremost (`Sheet::foremost`, see
-    above). **The sheet drawn at a position** is `node_depth`'s height of its fibre for wires and vertices, and for
-    the positions that have no depth, the regions (their surface is one colour for the whole fibre, the max
-    generator, so nothing is drawn at a height), the *nearest* sheet, `z = 0`: the one the hover lists first and
-    calls current. (Since sheets are joined one to one, `start` has three sheets: one in its first column and two surfaces in the
-    rest, each of which is in front of the other at some wires and behind it at others, so neither is foremost and
-    everything past the first column is on a back sheet, wires included; before, the right side was a large layer
-    that something was in front of and the wires on it were on foremost sheets, so only the regions were veiled.) **One overlay path for
-    the surfaces**: the visible triangles on a back sheet, merged as the surfaces of the drawing are (outlines, so no
-    seams: `merged_surfaces`, with `orient_surface`), made once when the diagram is prepared (`PreparedDiagram::veil`,
-    with the shading: `Overlays { shade, veil }`, a change of either prepares again), a white fill at 0.3
-    (`.sheet-veil`, frosted) drawn **between the surfaces and the wires** so that what is in front of a back region
-    (a wire of another sheet, any vertex) is not veiled. Wires and vertices that are on a back sheet are not covered
-    by an overlay but faded (`data-veiled="1"`, `opacity: 0.55`): an overlay over them would also cover the front
-    wire that crosses them (wires hide each other by masks, and an overlay has none). Braids show it: the strand that
-    is behind along its whole length (`triple_braid`: 8 wires, `double_braid`: 12) is faded. Cost: one pass over the
-    visible simplices, with the sheet data (made once). Nothing is veiled in a diagram with one sheet everywhere
-    (`on_back_sheet` is false for a sheet that is alone wherever it is). Gaps: the 3D view has none; a region's
-    "drawn sheet" is a convention (the nearest), not something the projection draws; the surfaces of a placeholder
-    are veiled over their hatching.
+  - **The veil: rear regions** (`Depths::rear_region`, `drawn_sheet`, `GraphicElement::merged_surfaces`,
+    `build_placed`, `DiagramSvg::view_sheet_veil`; its own setting *Veil what is on a back sheet*, `sheet_veil`, on by
+    default, workspace diagram only; user after PR #15: "in `start`, the entire right side of the diagram is actually on a
+    back sheet. It'd be good to indicate that somehow; a translucent overlay, perhaps", and after sheets became whole
+    surfaces: "veil only rear regions", correct towards the earlier look). **Regions are veiled by the rear rule; wires and vertices
+    are faded by pieces** (below; user: "regions, and the structures that would naturally be in them, veiled like
+    before"). A region (position with no `node_depth`) is *rear* when (1) its fibre has
+    at least two heights (a region with one sheet is never rear, so nothing is veiled in a diagram with one sheet
+    everywhere), and (2) it is not the case that the bordering drawn positions that are informative all draw its nearest
+    sheet. The *bordering drawn positions* are the positions that the edges out of the region's node go to in the scaffold
+    (region to wire to point) that have a `node_depth`; one is *informative* if the sheet it draws (`drawn_sheet`) is one of
+    the region's own sheets (`sheet_ids_at`). The region is front iff there is at least one informative neighbour and every
+    informative neighbour draws the region's nearest sheet (`z = 0`). In words: a region is shown as behind when the wires
+    and vertices around it that are on its own sheets are not all drawn on its nearest sheet: what is drawn around it is on a
+    sheet that is behind another there, or nothing around it says it is in front. **Why not `foremost`** (the rule of the
+    commit before): once sheets are whole surfaces, `start`'s two big surfaces are each in front of the other somewhere,
+    so neither is foremost and everything past the first column was veiled. `Sheet::foremost` stays (the tooltip's *front*
+    tag). On `start`: R1 to R3 are not veiled (their wires S1 to S3 draw the nearest surface; the white wire draws a sheet
+    that is not one of the region's, so it is not informative), R4 to R7 and the top boundary row are (the wires S4 to S6 draw
+    the one behind), the region right of the white wire below the vertex and `[S0,R1]` have no informative neighbour and are,
+    the first column is one sheet and is not; on `branch_point.hom` the region of `C` behind `D` is veiled (bordered by the
+    `U` wires, drawn on `C`) and the regions of `D` alone are not (tests: `homotopy-model/tests/shading.rs`,
+    `sheet_meetings.rs`, `homotopy-core/tests/sheets.rs`). **Wires and vertices: pieces** (`Depths::on_back_piece`, `SheetData::pieces`/`piece_foremost`): a second,
+    separate labelling that does not touch `SheetId`, meetings, pages, echoes or highlighting. It is the identity of sheets before
+    916e7214: a union-find joining (position, height) along an edge when the height is carried (any cone) *and* the cell
+    (`max_generator().generator`) is the same at both ends, so a surface is cut at every line on or bounding it. A piece is
+    foremost by the same rule as a sheet (`hidden == 0 || visible > hidden`, over positions with a `node_depth` and size >= 2). A
+    wire or vertex is faded (`data-veiled="1"`, `opacity: 0.55`: an overlay would also cover the front wire that crosses it, as
+    wires hide each other by masks) iff the piece of its drawn height is not foremost. On `start` no wire or vertex is faded (S4
+    to S6 are their own foremost pieces); in a braid the strand behind is (`homotopy-core/tests/sheets.rs`,
+    `the_strand_behind_in_a_braid_is_faded`). **One overlay path for the surfaces**: the visible triangles of
+    rear regions (by `surface_position`), merged as the surfaces of the drawing are (outlines, so no seams:
+    `merged_surfaces`, with `orient_surface`), made once when the diagram is prepared (`PreparedDiagram::veil`, with the
+    shading: `Overlays { shade, veil }`, a change of either prepares again), a white fill at 0.3 (`.sheet-veil`, frosted)
+    drawn **between the surfaces and the wires**. Cost: a walk over the edges out of each region's node, with the sheet
+    data (made once). Gaps: pieces and sheets are two notions of identity side by side (a wire can be on a front sheet and a back piece);
+    a region with several sheets and no wire or vertex of its own
+    sheets around it is veiled whatever it shows; the neighbours are those of the scaffold, which leaves out some
+    regular slices; the 3D view has none; the surfaces of a placeholder are veiled over their hatching.
   - **Why hovering at the right of `start` highlighted a whole sheet** (user: "hovering over a 2-cell on the top
     sheet/on the left gets me exactly that 2-cell, but on the bottom sheet/on the right gets me the entire bottom
     sheet"). With identity by cell, in the regions there were two sheets of the one cell, a small patch and a large

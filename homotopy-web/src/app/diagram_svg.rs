@@ -107,7 +107,7 @@ const DRAWING_SETTINGS: &[AppSettingsKey] = &[
 struct Overlays {
     /// Surfaces are shaded by the sheets behind them.
     shade: bool,
-    /// What is drawn on a sheet that is not foremost is veiled.
+    /// The regions that are shown as behind are veiled (see `Depths::rear_region`).
     veil: bool,
 }
 
@@ -182,11 +182,12 @@ struct PreparedDiagram<const N: usize> {
     steps: Vec<usize>,
     /// Which cues about the sheets it was prepared with.
     overlays: Overlays,
-    /// The outline of the surfaces that are drawn on a sheet that is not foremost (see
+    /// The outline of the regions that are shown as behind (see `Depths::rear_region` and
     /// `view_sheet_veil`), as path data, if the veil is on and there are any.
     veil: Option<String>,
-    /// For each of `graphic`, whether it is a wire or a vertex drawn on a sheet that is not
-    /// foremost, which is veiled (the surfaces are veiled by `veil`). All false if there is no veil.
+    /// For each of `graphic`, whether it is a wire or a vertex on a piece that is not foremost
+    /// (`Depths::on_back_piece`), which is faded (the surfaces are veiled by `veil`). All false if
+    /// there is no veil.
     veiled: Vec<bool>,
     actions: Vec<(Simplex<N>, Shape)>,
     depths: Depths<N>,
@@ -248,22 +249,22 @@ impl<const N: usize> PreparedDiagram<N> {
                     .as_ref()
                     .map_or(0, |shading| shading.step(&depths, corners))
             });
-        // What is drawn on a sheet that is not foremost: the surfaces as one path (below), the
-        // wires and vertices one by one.
+        // The regions that are shown as behind: as one path (below); the wires and vertices that
+        // are on a piece that is not foremost are faded one by one.
         let veiled: Vec<bool> = placed
             .iter()
             .map(|placed| {
                 overlays.veil
                     && placed
                         .position
-                        .is_some_and(|position| depths.on_back_sheet(position))
+                        .is_some_and(|position| depths.on_back_piece(position))
             })
             .collect();
         let veil_path = overlays
             .veil
             .then(|| {
                 GraphicElement::merged_surfaces(&complex, &layout, &projection, |corners| {
-                    depths.on_back_sheet(Depths::<N>::surface_position(corners))
+                    depths.rear_region(Depths::<N>::surface_position(corners))
                 })
             })
             .flatten();
@@ -889,7 +890,7 @@ impl<const N: usize> DiagramSvg<N> {
             element.clone().into(),
         );
 
-        // Drawn on a sheet that is not foremost: faded by the stylesheet (see `view_sheet_veil`).
+        // On a piece that is not foremost: faded by the stylesheet (see `view_sheet_veil`).
         let veiled = prepared.veiled[index].then_some("1");
         match element {
             GraphicElement::Surface(d, path) => {
@@ -1017,10 +1018,10 @@ impl<const N: usize> DiagramSvg<N> {
         }
     }
 
-    /// The veil over what is drawn on a sheet that is not foremost: a frosted layer over the
-    /// surfaces that are (one path, made when the diagram was prepared), between the surfaces and
-    /// the wires (so that what is in front of them is not veiled). Wires and vertices that are
-    /// drawn on such a sheet are faded by their own `data-veiled`.
+    /// The veil over the regions that are shown as behind (`Depths::rear_region`): a frosted
+    /// layer over those surfaces (one path, made when the diagram was prepared), between the
+    /// surfaces and the wires (so that what is in front of them is not veiled). Wires and
+    /// vertices on a piece that is not foremost are faded by their own `data-veiled`.
     fn view_sheet_veil(prepared: &PreparedDiagram<N>) -> Html {
         match &prepared.veil {
             Some(d) => html! {
@@ -1521,7 +1522,6 @@ mod tests {
             );
             assert!(css.contains(&rule), "{rule}");
         }
-        // And what is veiled is faded by the same rules that the view puts on it.
         assert!(css.contains("svg [data-veiled=\"1\"]"));
         assert!(css.contains(".sheet-veil"));
     }

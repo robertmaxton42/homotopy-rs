@@ -537,8 +537,8 @@ impl<const N: usize> Depths<N> {
     /// the whole fibre), the nearest of its sheets, the first. `None` if it has no sheets.
     ///
     /// This is the sheet that the position is *on*, as far as the picture says: it is the one that
-    /// hovering lists first, and the one that a veil is for (see
-    /// [`on_back_sheet`](Self::on_back_sheet)).
+    /// hovering lists first, and the one that the veil's rule is made of (see
+    /// [`rear_region`](Self::rear_region)).
     #[must_use]
     pub fn drawn_sheet(&self, coord: Coordinate<N>) -> Option<SheetId> {
         self.drawn_sheet_at(coord)
@@ -551,13 +551,68 @@ impl<const N: usize> Depths<N> {
         ids.get(z).copied()
     }
 
-    /// Whether the position `coord` is drawn on a sheet that is not foremost (see
-    /// [`Sheet::foremost`]): what is seen there is a layer that something else is in front of
-    /// elsewhere. `false` for a position with no sheets.
+    /// Whether the position `coord` is a *rear region*: a region (nothing is drawn at a depth
+    /// there, see [`node_depth`](Self::node_depth)) that is shown as behind, which the veil is for.
+    ///
+    /// 1. Its fibre has at least two heights: a region with one sheet is never rear, so nothing
+    ///    is rear in a diagram with one sheet everywhere.
+    /// 2. It is not the case that what is drawn around it says it is in front. The *bordering
+    ///    drawn positions* are the positions that the edges out of the region go to (region to
+    ///    wire to point) that have a depth. One is *informative* if the sheet it draws
+    ///    ([`drawn_sheet`](Self::drawn_sheet)) is one of the region's own sheets. The region is
+    ///    in front iff there is an informative neighbour and every informative neighbour draws the
+    ///    region's nearest sheet (its first).
+    ///
+    /// In words: a region is shown as behind when the wires and vertices around it that are on its
+    /// own sheets are not all drawn on its nearest sheet: what is drawn around it is on a sheet
+    /// that is behind another there, or nothing around it says it is in front.
     #[must_use]
-    pub fn on_back_sheet(&self, coord: Coordinate<N>) -> bool {
-        self.drawn_sheet_at(coord)
-            .is_some_and(|id| !self.sheet_data().foremost(id))
+    pub fn rear_region(&self, coord: Coordinate<N>) -> bool {
+        let Some(&n) = self.coord_to_node.get(&coord) else {
+            return false;
+        };
+        if self.node_depths[n].is_some() {
+            return false;
+        }
+        let data = self.sheet_data();
+        let own = data.ids_at(n);
+        let Some(&nearest) = own.first() else {
+            return false;
+        };
+        if own.len() < 2 {
+            return false;
+        }
+        let mut informative = false;
+        for edge in self.graph.edges_directed(n, EdgeDirection::Outgoing) {
+            let m = edge.target();
+            let Some(z) = self.node_depths[m] else {
+                continue;
+            };
+            let Some(&drawn) = data.ids_at(m).get(z) else {
+                continue;
+            };
+            if own.contains(&drawn) {
+                if drawn != nearest {
+                    return true;
+                }
+                informative = true;
+            }
+        }
+        !informative
+    }
+
+    /// Whether what is drawn at the position `coord` (a wire or a vertex: a position with a
+    /// [`node_depth`](Self::node_depth)) is on a piece that is not foremost, so that it is faded.
+    /// Pieces are the older notion of identity of sheets, which joins a height along an edge
+    /// only where the cell is the same at both ends (a surface is cut at every line on or bounding
+    /// it); a piece is foremost by the same rule as a sheet ([`Sheet::foremost`]). `false` for a
+    /// region (nothing is drawn at a depth: see [`rear_region`](Self::rear_region)).
+    #[must_use]
+    pub fn on_back_piece(&self, coord: Coordinate<N>) -> bool {
+        let Some(&n) = self.coord_to_node.get(&coord) else {
+            return false;
+        };
+        self.node_depths[n].is_some_and(|z| !self.sheet_data().piece_foremost(n, z))
     }
 
     /// How many sheets pass through the position `coord`, counted by their heights (a sheet

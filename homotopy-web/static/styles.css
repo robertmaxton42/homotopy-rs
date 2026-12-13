@@ -548,9 +548,10 @@ svg path[data-thickness="3"] {
   filter: brightness(0.56) saturate(1.75);
 }
 
-/* What is drawn on a sheet that is not foremost, as if seen through a frosted layer in front of
-   it: a pale veil over the surfaces (one path, between the surfaces and the wires), and the wires
-   and vertices on such a sheet faded. */
+/* The regions that are shown as behind (`Depths::rear_region`), as if seen through a frosted layer
+   in front of them: a pale veil over their surfaces (one path, between the surfaces and the
+   wires). The wires and vertices on a piece that is not foremost (`Depths::on_back_piece`) are
+   faded instead of covered: an overlay over them would also cover the front wire that crosses. */
 
 .sheet-veil {
   fill: rgba(255, 255, 255, 0.3);
