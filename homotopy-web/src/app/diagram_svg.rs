@@ -250,14 +250,14 @@ impl<const N: usize> PreparedDiagram<N> {
                     .map_or(0, |shading| shading.step(&depths, corners))
             });
         // The regions that are shown as behind: as one path (below); the wires and vertices that
-        // are on a piece that is not foremost are faded one by one.
+        // are behind a nearer sheet, or on a piece that is not foremost, are faded one by one.
         let veiled: Vec<bool> = placed
             .iter()
             .map(|placed| {
                 overlays.veil
                     && placed
                         .position
-                        .is_some_and(|position| depths.on_back_piece(position))
+                        .is_some_and(|position| depths.faded(position))
             })
             .collect();
         let veil_path = overlays

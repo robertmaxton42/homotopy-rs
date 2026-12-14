@@ -244,3 +244,57 @@ fn the_region_of_the_surface_behind_is_veiled_and_the_regions_of_one_sheet_are_n
     assert!(rear > 0, "{rear} rear regions");
     assert!(one_sheet > 0 && others > rear);
 }
+
+/// The user's `behind.hom`: in `Cell 8` the surface `𝒟` is nearest and the lines `U̇`, `U̇⁻¹` of `𝒞`
+/// are drawn behind it, so they are faded and the line `Ẋ` on `𝒟` is not; in `γ` it is the other
+/// way round (`𝒞` nearest, `Ẋ` behind it). The regions of two sheets between the `U̇` lines are
+/// veiled in both.
+#[test]
+fn what_is_drawn_behind_a_nearer_sheet_is_faded() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/behind.hom"
+    ))
+    .unwrap();
+    let mut state = Proof::default();
+    state.update(&Action::ImportProof(bytes.into())).unwrap();
+    let diagram = |name: &str| {
+        state
+            .signature
+            .iter()
+            .find(|info| info.name == name)
+            .unwrap()
+            .diagram
+            .clone()
+    };
+    let at = |row, column| {
+        [
+            SliceIndex::Interior(Height::Regular(row)),
+            SliceIndex::Interior(column),
+        ]
+    };
+    let (u, x, u_inverse) = (
+        Height::Singular(0),
+        Height::Singular(1),
+        Height::Singular(2),
+    );
+    let between = [Height::Regular(1), Height::Regular(2)];
+
+    let cell = diagram("Cell 8");
+    let depths = Depths::<2>::new(&cell).unwrap();
+    assert!(depths.faded(at(0, u)));
+    assert!(depths.faded(at(0, u_inverse)));
+    assert!(!depths.faded(at(0, x)));
+    for region in between {
+        assert!(depths.rear_region(at(0, region)));
+    }
+
+    let gamma = diagram("$\\gamma^{\\dot{U}}_{\\dot{X}}$");
+    let depths = Depths::<2>::new(&gamma).unwrap();
+    assert!(depths.faded(at(0, x)));
+    assert!(!depths.faded(at(0, u)));
+    assert!(!depths.faded(at(0, u_inverse)));
+    for region in between {
+        assert!(depths.rear_region(at(0, region)));
+    }
+}

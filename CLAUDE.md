@@ -895,13 +895,18 @@ indicator: see "Laying out diagrams" below.
     916e7214: a union-find joining (position, height) along an edge when the height is carried (any cone) *and* the cell
     (`max_generator().generator`) is the same at both ends, so a surface is cut at every line on or bounding it. A piece is
     foremost by the same rule as a sheet (`hidden == 0 || visible > hidden`, over positions with a `node_depth` and size >= 2). A
-    wire or vertex is faded (`data-veiled="1"`, `opacity: 0.55`: an overlay would also cover the front wire that crosses it, as
-    wires hide each other by masks) iff the piece of its drawn height is not foremost. On `start` no wire or vertex is faded (S4
-    to S6 are their own foremost pieces); in a braid the strand behind is (`homotopy-core/tests/sheets.rs`,
-    `the_strand_behind_in_a_braid_is_faded`). **One overlay path for the surfaces**: the visible triangles of
+    wire or vertex is faded (`Depths::faded`; `data-veiled="1"`, `opacity: 0.4`: an overlay would also cover the front wire that
+    crosses it, as wires hide each other by masks) iff it is **drawn behind a nearer sheet here** (`node_depth > 0`: the height drawn
+    is not the nearest) **or** the piece of its drawn height is not foremost (in a braid the strand behind,
+    `homotopy-core/tests/sheets.rs`, `the_strand_behind_in_a_braid_is_faded`). The first was added after the user's `behind.hom`
+    (`homotopy-model/tests/fixtures/behind.hom`, `what_is_drawn_behind_a_nearer_sheet_is_faded`): in `Cell 8` the lines `U̇`, `U̇⁻¹`
+    of `𝒞` are drawn behind the surface `𝒟`, in `γ` the line `Ẋ` of `𝒟` behind `𝒞`, and the user expected those faded; pieces alone
+    faded none of them (each is the drawn one wherever it is). On `start` it fades the wires S4 to S6 (drawn on the surface behind)
+    and not S1 to S3. The veil and the fading were made stronger at the same time (veil fill 0.3 to 0.45, fading 0.55 to 0.4): the
+    user could not tell what was veiled. **One overlay path for the surfaces**: the visible triangles of
     rear regions (by `surface_position`), merged as the surfaces of the drawing are (outlines, so no seams:
     `merged_surfaces`, with `orient_surface`), made once when the diagram is prepared (`PreparedDiagram::veil`, with the
-    shading: `Overlays { shade, veil }`, a change of either prepares again), a white fill at 0.3 (`.sheet-veil`, frosted)
+    shading: `Overlays { shade, veil }`, a change of either prepares again), a white fill at 0.45 (`.sheet-veil`, frosted)
     drawn **between the surfaces and the wires**. Cost: a walk over the edges out of each region's node, with the sheet
     data (made once). Gaps: pieces and sheets are two notions of identity side by side (a wire can be on a front sheet and a back piece);
     a region with several sheets and no wire or vertex of its own

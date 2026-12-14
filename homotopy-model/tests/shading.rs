@@ -270,18 +270,34 @@ fn the_right_side_of_start_is_veiled_and_the_left_is_not() {
     // The first column and the regions of one sheet.
     assert!(!depths.rear_region([regular(0), regular(0)]));
     assert!(!depths.rear_region([bottom, regular(0)]));
-    // Nothing that is drawn at a depth is a rear region, and no wire or vertex of `start` is
-    // faded: each is on a piece (the sheets cut where the cell changes) that is foremost.
+    // Nothing that is drawn at a depth is a rear region. No wire or vertex of `start` is on a
+    // piece (the sheets cut where the cell changes) that is not foremost, so what is faded is what
+    // is drawn behind a nearer sheet: the wires right of the middle (S4 to S6, drawn on the
+    // surface behind), and not those left of it (S1 to S3, on the nearest).
     let mut checked = 0;
+    let mut faded = 0;
     for (simplex, _) in make_complex::<2>(&diagram) {
         let position = simplex[0];
         assert!(!depths.on_back_piece(position), "{position:?}");
+        assert_eq!(
+            depths.faded(position),
+            depths.node_depth(position).is_some_and(|z| z > 0),
+            "{position:?}"
+        );
         if depths.node_depth(position).is_some() {
             assert!(!depths.rear_region(position), "{position:?}");
             checked += 1;
+            faded += usize::from(depths.faded(position));
         }
     }
     assert!(checked > 10);
+    assert!(faded > 0 && faded < checked);
+    for column in 1..=3 {
+        assert!(!depths.faded([regular(1), singular(column)]), "S{column}");
+    }
+    for column in 4..=6 {
+        assert!(depths.faded([regular(1), singular(column)]), "S{column}");
+    }
     // The veil is made of some of the surfaces, and fewer than all of them.
     let complex = make_complex::<2>(&diagram);
     let layout = Layout::<2>::new(&diagram).unwrap();

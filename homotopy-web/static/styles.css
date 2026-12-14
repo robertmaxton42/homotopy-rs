@@ -554,12 +554,12 @@ svg path[data-thickness="3"] {
    faded instead of covered: an overlay over them would also cover the front wire that crosses. */
 
 .sheet-veil {
-  fill: rgba(255, 255, 255, 0.3);
+  fill: rgba(255, 255, 255, 0.45);
   stroke: none;
 }
 
 svg [data-veiled="1"] {
-  opacity: 0.55;
+  opacity: 0.4;
 }
 
 /* Wires that are not on the sheet that is chosen. */

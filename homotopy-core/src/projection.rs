@@ -615,6 +615,15 @@ impl<const N: usize> Depths<N> {
         self.node_depths[n].is_some_and(|z| !self.sheet_data().piece_foremost(n, z))
     }
 
+    /// Whether what is drawn at the position `coord` (a wire or a vertex) is faded: it is behind
+    /// a nearer sheet here (the height drawn is not the nearest: [`node_depth`](Self::node_depth)
+    /// is more than 0), or it is on a piece that is not foremost
+    /// ([`on_back_piece`](Self::on_back_piece): the strand behind in a braid). `false` for a region.
+    #[must_use]
+    pub fn faded(&self, coord: Coordinate<N>) -> bool {
+        self.node_depth(coord).is_some_and(|z| z > 0) || self.on_back_piece(coord)
+    }
+
     /// How many sheets pass through the position `coord`, counted by their heights (a sheet
     /// that passes twice counts twice): the thickness of the diagram there. 0 if there is no
     /// such position or no more coordinates.

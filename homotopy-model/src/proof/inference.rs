@@ -2131,6 +2131,59 @@ mod tests {
         assert!(found.iter().all(|f| !f.inverse));
     }
 
+    /// The inverse of an invertible schema is looked for even where the schema itself fits, so
+    /// that both are offered (user: a braiding `β : F ≫ G ⇒ G ≫ F` of two placeholders, where
+    /// `β⁻¹` was needed so as not to make a monodromy instead of an identity later). On `a ≫ b`
+    /// both `β[a/F, b/G]` (its source is `a ≫ b`) and `β[b/F, a/G]⁻¹` (the target of `β[b/F,
+    /// a/G]` is `a ≫ b`) attach.
+    #[test]
+    fn the_inverse_is_offered_where_the_schema_also_fits() {
+        let mut sig = Signature::default();
+        let x: Diagram = sig.create_generator_zero("x").into();
+        let mut cell = |s: Diagram, t: Diagram, invertibility| {
+            sig.create_generator(s, t, "c", invertibility).unwrap()
+        };
+        let f = cell(x.clone(), x.clone(), Invertibility::Directed);
+        let g = cell(x.clone(), x.clone(), Invertibility::Directed);
+        let a = cell(x.clone(), x.clone(), Invertibility::Directed);
+        let b = cell(x.clone(), x, Invertibility::Directed);
+        let fg = f.attach(&g, Boundary::Target, &[]).unwrap();
+        let gf = g.attach(&f, Boundary::Target, &[]).unwrap();
+        let beta = cell(fg.into(), gf.into(), Invertibility::Invertible);
+        let (f, g, a_gen, b_gen, beta) = (
+            generator(&f),
+            generator(&g),
+            generator(&a),
+            generator(&b),
+            generator(&beta),
+        );
+        make_placeholder(&mut sig, f);
+        make_placeholder(&mut sig, g);
+        let ab: Diagram = a.attach(&b, Boundary::Target, &[]).unwrap().into();
+        let found = sig.infer_instances(beta, &ab, Boundary::Target, &[]);
+        let replacement = |found: &super::InferredInstance, placeholder| {
+            found
+                .substitution
+                .iter()
+                .find(|(p, _)| *p == placeholder)
+                .map(|(_, d)| d.clone())
+        };
+        let a: Diagram = sig.generator_info(a_gen).unwrap().diagram.clone();
+        let b: Diagram = sig.generator_info(b_gen).unwrap().diagram.clone();
+        assert!(
+            found.iter().any(|found| !found.inverse
+                && replacement(found, f) == Some(a.clone())
+                && replacement(found, g) == Some(b.clone())),
+            "{found:?}"
+        );
+        assert!(
+            found.iter().any(|found| found.inverse
+                && replacement(found, f) == Some(b.clone())
+                && replacement(found, g) == Some(a.clone())),
+            "{found:?}"
+        );
+    }
+
     /// `x`; placeholder `P : x → x`; `Q : x → x`; the schema `D : P ⇒ P`; the schema `S : D ⇛ D`
     /// (which has a cell that depends on `P` to attach along); and the instance `D[Q⁴/P]`, made
     /// by hand, which is the diagram to attach to.
