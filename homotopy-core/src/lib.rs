@@ -1,3 +1,4 @@
+pub use axes::Axes;
 pub use common::{Boundary, Direction, Generator, Height, Orientation, SliceIndex};
 pub use contraction::Bias;
 pub use diagram::{Diagram, Diagram0, DiagramN};
@@ -5,6 +6,7 @@ pub use rewrite::{Cospan, Rewrite, Rewrite0, RewriteN};
 
 pub mod antipushout;
 pub mod attach;
+pub mod axes;
 pub mod bubble;
 pub mod check;
 pub mod collapse;

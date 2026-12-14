@@ -178,11 +178,11 @@ fn sheet_ids<const N: usize>(depths: &Depths<N>, position: [SliceIndex; N]) -> V
         .collect()
 }
 
-/// Along every edge of the scaffold that `Depths` keeps, a height goes to the height of the same
-/// sheet if the cell is the same there, and to another if it is not. (Along those it leaves out,
-/// the diagonals, it does too unless the way round through the edges that are kept passes a
-/// height where the cell changes, which cuts the sheet: so they are not checked here, only for
-/// their cones, below.)
+/// Along every edge of the scaffold that `Depths` keeps, a height that is carried one to one (by
+/// the shift, or by a cone with a single source height) goes to the height of the same sheet,
+/// whatever the cells at either end. (Along those it leaves out, the diagonals, it does too unless
+/// the way round through the edges that are kept passes a height that is merged with others,
+/// which cuts the sheet: so they are not checked here, only for their cones, below.)
 fn check_identity<const N: usize>(name: &str, diagram: &DiagramN) -> usize {
     let diagram: Diagram = diagram.clone().into();
     let depths = Depths::<N>::new(&diagram).unwrap();
@@ -202,19 +202,17 @@ fn check_identity<const N: usize>(name: &str, diagram: &DiagramN) -> usize {
         };
         let (ids_from, ids_to) = (sheet_ids(&depths, from.key), sheet_ids(&depths, to.key));
         assert_eq!(ids_to.len(), target.size(), "{name} {:?}", to.key);
-        let (sheets_from, sheets_to) = (depths.sheets(from.key, &[]), depths.sheets(to.key, &[]));
-        for (z, image) in images(size, &edge.weight().rewrite) {
+        let images = images(size, &edge.weight().rewrite);
+        for &(z, image) in &images {
             edges_checked += 1;
-            let same_cell =
-                sheets_from[z].generator.generator == sheets_to[image].generator.generator;
-            // The same cell is the same sheet; a different one never is.
-            assert_eq!(
-                ids_from[z] == ids_to[image],
-                same_cell,
-                "{name}: height {z} of {:?} and height {image} of {:?}",
-                from.key,
-                to.key,
-            );
+            let carried_alone = images.iter().filter(|&&(_, i)| i == image).count() == 1;
+            if carried_alone {
+                assert_eq!(
+                    ids_from[z], ids_to[image],
+                    "{name}: height {z} of {:?} and height {image} of {:?}",
+                    from.key, to.key,
+                );
+            }
         }
     }
     edges_checked
@@ -543,7 +541,7 @@ fn a_surface_is_shaded_for_the_sheets_that_the_hover_lists_at_its_region() {
 // ---------------------------------------------------------------------------------------------
 // Where sheets are, where they meet, and the echoes of the wires behind.
 
-use homotopy_core::projection::{SheetId, MAX_ECHOES};
+use homotopy_core::projection::{Page, SheetId};
 
 #[test]
 fn the_places_of_a_sheet_are_the_positions_that_have_it() {
@@ -594,18 +592,21 @@ fn the_places_of_a_sheet_are_the_positions_that_have_it() {
     assert!(checked > 100, "{checked} heights");
 }
 
-/// The layer of a wire, worked out from `sheets`, the way a person hovering over it sees it: the
-/// height that is marked as drawn at the position beside the point.
-fn drawn_height<const N: usize>(depths: &Depths<N>, position: [SliceIndex; N]) -> Option<usize> {
+/// The sheet that is drawn at a position, worked out from `sheets`, the way a person hovering over
+/// it sees it: the one marked as drawn.
+fn drawn_sheet_of<const N: usize>(
+    depths: &Depths<N>,
+    position: [SliceIndex; N],
+) -> Option<SheetId> {
     depths
         .sheets(position, &[])
         .iter()
         .find(|s| s.front)
-        .map(|s| s.z)
+        .and_then(|s| s.id)
 }
 
-/// Echoes are only on the wires at a point where sheets meet, and by how many layers behind the
-/// front-most of the wires there they are; the wires of the front layer have none.
+/// Echoes are only on the wires at a point where sheets meet, one for each wire that is on a sheet
+/// that is a page there with other pages in front of it, and it is of that sheet.
 fn check_echoes(name: &str, diagram: &DiagramN) -> (usize, usize) {
     let diagram: Diagram = diagram.clone().into();
     let depths = Depths::<2>::new(&diagram).unwrap();
@@ -618,54 +619,31 @@ fn check_echoes(name: &str, diagram: &DiagramN) -> (usize, usize) {
         .collect();
     let (mut with_echoes, mut meeting_points) = (0, 0);
     for wire in &wires {
-        let echoes = depths.echoes(*wire);
-        assert!(echoes <= MAX_ECHOES, "{name}");
+        let echo = depths.echo_sheet(*wire);
         let (vertex, beside) = if depths.sheets_meeting_at(wire[1]) > 0 {
             (wire[1], wire[0])
         } else {
             (wire[0], wire[1])
         };
         if depths.sheets_meeting_at(vertex) == 0 {
-            assert_eq!(echoes, 0, "{name}: {wire:?} is not at a meeting");
+            assert_eq!(echo, None, "{name}: {wire:?} is not at a meeting");
             continue;
         }
-        // The layers that the wires at the point are drawn at, as the hover marks them.
-        let mut layers: Vec<usize> = wires
-            .iter()
-            .filter(|other| other.contains(&vertex))
-            .filter_map(|other| {
-                let beside = if other[0] == vertex {
-                    other[1]
-                } else {
-                    other[0]
-                };
-                drawn_height(&depths, beside)
-            })
-            .collect();
-        layers.sort_unstable();
-        layers.dedup();
-        let expected = drawn_height(&depths, beside).map_or(0, |layer| {
-            layers
-                .iter()
-                .filter(|&&other| other < layer)
-                .count()
-                .min(MAX_ECHOES)
+        let pages = depths.meeting_pages(vertex);
+        let drawn = drawn_sheet_of(&depths, beside);
+        let expected = drawn.filter(|sheet| {
+            pages.iter().any(|page| page.sheet == *sheet)
+                && pages.last().map(|page| page.sheet) != Some(*sheet)
         });
-        assert_eq!(echoes, expected, "{name}: {wire:?}");
-        if layers
-            .first()
-            .is_some_and(|&front| drawn_height(&depths, beside) == Some(front))
-        {
-            assert_eq!(echoes, 0, "{name}: a wire of the front layer has none");
-        }
-        with_echoes += usize::from(echoes > 0);
+        assert_eq!(echo, expected, "{name}: {wire:?}");
+        with_echoes += usize::from(echo.is_some());
         meeting_points += 1;
     }
     (with_echoes, meeting_points)
 }
 
 #[test]
-fn only_wires_behind_the_front_wires_at_a_meeting_have_echoes() {
+fn only_wires_on_sheets_behind_the_front_page_at_a_meeting_have_echoes() {
     let (mut with_echoes, mut at_meetings) = (0, 0);
     for (name, diagram) in examples_in_2d() {
         let (echoes, wires) = check_echoes(name, &diagram);
@@ -677,8 +655,110 @@ fn only_wires_behind_the_front_wires_at_a_meeting_have_echoes() {
     assert!(with_echoes < at_meetings, "and some are not");
 }
 
+/// The pages of a meeting are the distinct sheets merged into it, one page each, from the farthest
+/// back to the nearest: the deepest first, ties by sheet. Each is a sheet that is at its depth
+/// somewhere other than the meeting.
 #[test]
-fn the_associator_has_one_vertex_where_five_sheets_meet_and_one_wire_behind() {
+fn the_pages_of_a_meeting_are_its_sheets_from_the_back_to_the_front() {
+    let mut checked = 0;
+    for (name, diagram) in examples_in_2d() {
+        let diagram: Diagram = diagram.into();
+        let depths = Depths::<2>::new(&diagram).unwrap();
+        for b in depths.sheet_boundaries() {
+            assert_eq!(b.pages.len(), b.branches, "{name}");
+            let mut sheets: Vec<_> = b.pages.iter().map(|p| p.sheet).collect();
+            sheets.sort_unstable();
+            sheets.dedup();
+            assert_eq!(
+                sheets.len(),
+                b.pages.len(),
+                "one page for each sheet: {name}"
+            );
+            for pair in b.pages.windows(2) {
+                let key = |p: &Page| (std::cmp::Reverse(p.depth), p.sheet);
+                assert!(key(&pair[0]) < key(&pair[1]), "{name}: {:?}", b.pages);
+            }
+            for page in &b.pages {
+                assert!(
+                    depths
+                        .sheet_places(page.sheet)
+                        .iter()
+                        .any(|&(place, z)| place != b.to && z == page.depth),
+                    "{name}: {page:?}"
+                );
+            }
+            // Through the position, which has the pages of all of its meetings once each.
+            let all = depths.meeting_pages(b.to);
+            for page in &b.pages {
+                assert!(all.iter().any(|p| p.sheet == page.sheet), "{name}");
+            }
+            checked += 1;
+        }
+        assert!(depths
+            .meeting_pages([Boundary::Source.into(); 2])
+            .is_empty());
+    }
+    assert!(checked >= 3, "{checked} meetings");
+}
+
+/// A rear region (the veil is for it) is a region with at least two sheets, and nothing else is: a
+/// position with a depth (wires, vertices) never is. Where a region is not rear, the informative
+/// positions around it (those that draw one of its sheets) are all drawn on its nearest sheet.
+#[test]
+fn only_regions_with_several_sheets_are_rear_regions() {
+    let (mut rear, mut front) = (0, 0);
+    for (name, diagram) in examples_in_2d() {
+        let diagram: Diagram = diagram.into();
+        let depths = Depths::<2>::new(&diagram).unwrap();
+        for (simplex, _) in make_complex::<2>(&diagram) {
+            let position = simplex[0];
+            let sheets = depths.sheets(position, &[]);
+            if depths.rear_region(position) {
+                rear += 1;
+                assert!(sheets.len() >= 2, "{name}: {position:?}");
+                assert!(
+                    depths.node_depth(position).is_none(),
+                    "{name}: {position:?}"
+                );
+            } else {
+                front += 1;
+            }
+            if depths.node_depth(position).is_some() || sheets.len() < 2 {
+                assert!(!depths.rear_region(position), "{name}: {position:?}");
+            }
+        }
+    }
+    assert!(rear > 0 && front > rear, "{rear} rear, {front} not");
+}
+
+/// A diagram with one sheet everywhere has no rear region.
+#[test]
+fn a_diagram_with_one_sheet_everywhere_has_no_rear_region() {
+    let mut checked = 0;
+    for (name, diagram) in examples_in_2d() {
+        let diagram: Diagram = diagram.into();
+        let depths = Depths::<2>::new(&diagram).unwrap();
+        let positions: Vec<_> = make_complex::<2>(&diagram)
+            .into_iter()
+            .map(|(simplex, _)| simplex[0])
+            .collect();
+        if positions.iter().all(|&p| depths.sheets(p, &[]).len() <= 1) {
+            checked += 1;
+            assert!(positions.iter().all(|&p| !depths.rear_region(p)), "{name}");
+        }
+    }
+    // A 2-diagram (one sheet: the whole thing is one fibre of one height at most).
+    let diagram: Diagram = examples::scalar().1.into();
+    let depths = Depths::<2>::new(&diagram).unwrap();
+    for (simplex, _) in make_complex::<2>(&diagram) {
+        assert!(!depths.rear_region(simplex[0]));
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn the_associator_has_one_vertex_where_five_pages_meet_and_one_wire_has_an_echo() {
     let diagram: Diagram = examples::associator().1.into();
     let depths = Depths::<2>::new(&diagram).unwrap();
     let vertex = [
@@ -689,13 +769,116 @@ fn the_associator_has_one_vertex_where_five_sheets_meet_and_one_wire_behind() {
     let behind: Vec<_> = make_complex::<2>(&diagram)
         .into_iter()
         .filter_map(|(simplex, _)| match simplex {
-            Simplex::Wire(wire) if depths.echoes(wire) > 0 => Some((wire, depths.echoes(wire))),
+            Simplex::Wire(wire) => depths.echo_sheet(wire).map(|sheet| (wire, sheet)),
             _ => None,
         })
         .collect();
     assert_eq!(behind.len(), 1, "{behind:?}");
-    assert_eq!(behind[0].1, 1);
     assert_eq!(behind[0].0[1], vertex);
+    // The echo is of a sheet that is a page, with a page in front of it.
+    let pages = depths.meeting_pages(vertex);
+    assert_eq!(pages.len(), 5);
+    let at = pages.iter().position(|p| p.sheet == behind[0].1).unwrap();
+    assert!(at + 1 < pages.len());
     // Nowhere else do sheets meet.
     assert_eq!(depths.sheets_meeting_at([Boundary::Source.into(); 2]), 0);
+}
+
+/// Wires and vertices are faded when they are on a piece (the older identity of sheets, which
+/// joins a height only where the cell is the same) that is not foremost: in a braid, the strand
+/// that is behind along its whole length.
+#[test]
+fn the_strand_behind_in_a_braid_is_faded() {
+    use homotopy_core::{
+        complex::{make_complex, Simplex},
+        Direction,
+    };
+    let (sig, s) = examples::scalar();
+    let three_wires = s
+        .attach(&s, Boundary::Target, &[])
+        .unwrap()
+        .attach(&s, Boundary::Target, &[])
+        .unwrap()
+        .identity();
+    let over_left = three_wires
+        .identity()
+        .contract(
+            Boundary::Target.into(),
+            &mut [Height::Regular(0)],
+            0,
+            Direction::Forward,
+            1,
+            Some(homotopy_core::Bias::Lower),
+            &sig,
+        )
+        .unwrap()
+        .target();
+    let double = over_left
+        .clone()
+        .identity()
+        .contract(
+            Boundary::Target.into(),
+            &mut [Height::Singular(0)],
+            0,
+            Direction::Forward,
+            1,
+            Some(homotopy_core::Bias::Higher),
+            &sig,
+        )
+        .unwrap()
+        .target();
+    let mut faded = vec![];
+    let double_lower = over_left
+        .clone()
+        .identity()
+        .contract(
+            Boundary::Target.into(),
+            &mut [Height::Singular(0)],
+            0,
+            Direction::Forward,
+            1,
+            Some(homotopy_core::Bias::Lower),
+            &sig,
+        )
+        .unwrap()
+        .target();
+    let all: Vec<(&str, Diagram)> = [
+        ("over_left", over_left),
+        ("double", double),
+        ("double_lower", double_lower),
+    ]
+    .into_iter()
+    .chain(
+        examples_in_2d()
+            .into_iter()
+            .map(|(name, diagram)| (name, diagram.into())),
+    )
+    .collect();
+    for (name, diagram) in all {
+        if diagram.dimension() != 3 {
+            continue;
+        }
+        let depths = Depths::<2>::new(&diagram).unwrap();
+        let (mut count, mut wires) = (0, 0);
+        for (simplex, _) in make_complex::<2>(&diagram) {
+            let position = simplex[0];
+            if matches!(simplex, Simplex::Wire(_) | Simplex::Point(_))
+                && depths.on_back_piece(position)
+            {
+                count += 1;
+                wires += usize::from(matches!(simplex, Simplex::Wire(_)));
+            }
+            if matches!(simplex, Simplex::Surface(_)) {
+                assert!(!depths.on_back_piece(position), "{name}");
+            }
+        }
+        faded.push((name, count, wires));
+    }
+    eprintln!("{faded:?}");
+    // Simplices (wires and points of the complex, counted at each position) of the strand behind:
+    // the braid has some, and the double braid more; the diagrams with no braid have none.
+    let count = |wanted: &str| faded.iter().find(|f| f.0 == wanted).unwrap().1;
+    assert_eq!(count("over_left"), 8, "{faded:?}");
+    assert_eq!(count("double"), 16, "{faded:?}");
+    assert_eq!(count("associator"), 0, "{faded:?}");
 }

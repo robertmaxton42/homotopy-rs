@@ -358,6 +358,84 @@ indicator: see "Laying out diagrams" below.
     diagram first, then by `layout::weight` of their diagram, which costs the same whatever the size), for the plain
     pass and for the reflections. The options are put back in the order of the generators by `outcome`, so the list is
     as before (tested: no limit and a far one give the same options, and the whole-vs-`only` equivalence tests).
+  - **Instance synthesis: the inverse of an invertible schema, and replacements read off the diagram**
+    (`InferSearch` plans, `completion::seeds`, `Pool::reaching`; user reports in the tangent categories project,
+    tests `homotopy-model/tests/instance_synth.rs`, `instance_sweep.rs` and `inference::tests`).
+    - **Root cause of "the instance for T is not found, only `Ẋ := 1_𝒞`"** (δ-on-objects `Ẋ◁δ = δ▷(Ẋ,Ẋ)`, at the top row
+      of the workspace: `[Boundary(Target), x]`, `x` from the left; the 2D view of a 5-diagram shows `[h5, h4]` of the
+      whole diagram, so a click on the picture is at a 5-dimensional haystack, where 6-cells are the ones that attach, and
+      the target row is the 4-dimensional boundary where a 5-cell schema does). The instance made by hand for `T` attaches
+      *as its inverse*: the schema is invertible, the diagram has `δ▷(T,T)`, which is the cell's target. The plain pass offers
+      `g` and `g⁻¹` of every invertible generator, but `InferSearch` only looked for the schema's source (on a target boundary),
+      so of all the instances only the trivial one, whose source `1◁δ = δ` is there, was found. Not the pool (`T` is a 1-cell
+      of the haystack), not the 3-cell limit, not `MAX_SUBSTITUTIONS` (21 ms, 1 option), not invertibility checks.
+      Now an invertible schema is also looked for by its target (`inverse` on `InferredInstance` and `AttachOption`,
+      `serde(default)`, also on the wire; `Proof::attach` attaches the instance's `inverse()`; label `A [σ]⁻¹`,
+      `Structure::InverseInstance`). Both directions are checked for each substitution in one walk (so a schema that has no
+      end spends its time on both, and the notice is the same). 1 option → 3 at the top-left: `id`, `id⁻¹`, `T⁻¹`; attaching
+      `T⁻¹` gives the same workspace as the instance made by hand.
+    - **Reading replacements off the diagram** (the "giveaway" nodes; `completion::seeds`, `Seeds`). For the side of the schema
+      that is attached along, a cell `g` that depends on placeholders (`η̇₍₂₎[Ḟ, Ġ, η̇]`, `ζ[η̇]`…) is replaced by its instance
+      `g[σ]`, which has to exist (strict `Pool::substitute`), so *the diagram has a generator that is that instance*, and the
+      instance records what it was made with (`Instance::substitution`). `seeds` matches `g` against every such instance in the
+      diagram with the Instantiate panel's matcher (`Matcher::unify`, `match_instance`: the same structural matching, down the types,
+      binding placeholders, forced bindings only) and keeps what is forced of `σ` as a "way". Ways are necessary conditions, one
+      for each instance a cell can become and (up to `MAX_SEEDS` = 64) for all the cells at once, in `(dimension, id)` order,
+      so a `σ` is in at most one (they are disjoint; a `seen` set also keeps overlaps from finding it twice). No instance for a cell
+      is `Seeds::Impossible`: **nothing is searched** (a schema whose cell has no instance in the diagram is done in 0 steps).
+      Placeholders a way binds have that one replacement (checked to fit the type: `Pool::fits`, which `Machine::well_typed` now
+      uses too), the others are searched as before, with the types known. A replacement need not be made of cells of the diagram
+      or of at most three cells: `p` of `η̇₍₂₎[T/Ḟ, 1/Ġ, p/η̇]` is a 5-cell in a 4-dimensional diagram.
+    - **Plans.** `InferSearch` is a list of `Plan`s run one after another: a plan per way (with its direction), then one plan
+      for the directions that have no cell to read (the old search; `Seeds::Free`). A direction that has ways is *not*
+      also searched blind: ways cover every `σ` the blind search can find (it is a necessary condition), which is what
+      the comparison test checks. `MAX_SUBSTITUTIONS` is per plan. `InferenceLimits::seeding` (default on, `serde(default)`) switches
+      it off, for the comparison tests and for anyone who suspects it of a miss (no UI setting yet).
+    - **Order keys** (`Slot.key`): unchanged for the old search (the candidate numbers, forward); a way's instances are
+      `[SEEDED_KEY, way, candidate numbers…]` and the inverse's have `INVERSE_KEY` in front (`u32::MAX`, `SEEDED_KEY` is one less),
+      so the final order is: found by searching, found by reading, then the same for the inverse. An instance found both ways (a
+      direction with ways is not searched blind, so only if two ways overlap) is where the first way put it. Deterministic:
+      ways are in the order of the haystack's generators `(dimension, id)`. Streaming is as before (`take_results`).
+    - **Placeholders above the diagram** (`Pool::reaching(…, haystack.dimension())`, `Cells::beyond`): a placeholder of a higher
+      dimension than the haystack's has no cell of the diagram to be made of; its candidates are the cells (not placeholders) that
+      the records of the instances in the diagram are made of, transitively (`p` is "in play" if `(Tp)₍₂₎` is there). Before, none.
+    - **Measured** (release, native, the fixture; the limit is 3 s a generator, "(cut)" is a search that ran out of it;
+      `reading_replacements_off_the_diagram_finds_what_searching_finds`, 612 searches at the boundaries and every 5th point of
+      the workspace: 606 the same, 6 instances more, 0 lost; all of it 261 s → 113 s, searches cut 84 → 33): `π_η̇ def` (37) at
+      `[R5,S3]` ≥ 3 s (cut) → 92 ms, `σ[η̇→η̇′]` (50) ≥ 3 s (cut) → 6 ms, `π_η̇,1η̇ = π_η̇,2η̇` (72) ≥ 3 s (cut) → 3 ms, the
+      `ς` spec (119) → 6 ms, 115 → 5 ms, 68 → 53 ms. Still cut: `∀η̇, ζ[η̇]η̇ = 1_G` (31) in the direction whose side (`1_G`) has no cell
+      to read, 48, 77, 78, 82 (no instance of a cell they depend on is needed or there are many unbound placeholders).
+    - **Reusing replacements from existing instances** (`reused_replacements` in `inference.rs`,
+      `InferenceLimits::reuse`, `InferredInstance::reused`, `REUSED_KEY`, `MAX_REUSED`; setting *Heuristic: try
+      replacements used in existing instances first*, `infer_reuse`, kept as `reuse_replacements` in
+      `homotopy-inference-settings`; user decision: "Yes, offer replacements from existing instances"; user-facing text
+      in `doc/placeholders.md`). Aimed at the gap below (`σ[T/Ḟ, 1/Ġ, p/η̇]`, `ζ[p]`): a placeholder that nothing the
+      schema attaches along mentions (not in the generators of either side nor, transitively, in the types of those
+      placeholders: `η̇` is a dependency only) has nothing in the diagram to determine it. Its candidates are now
+      first the replacements it has in the instances of the signature (`Instance::substitution`, trivial entries are
+      not recorded): those of the schema itself, then of any other schema that has the placeholder, in signature
+      order, deduplicated, at most `MAX_REUSED` = 8 (a heuristic: it can miss, and it can reach what the pool does
+      not). Not for placeholders that a way (seeds) binds, nor for mentioned ones. In `InferSearch::descend` each reused
+      replacement is kept only if `Pool::fits` (type given the replacements chosen so far), and goes at the front
+      of the list; the pool's candidates follow without repeats. Every instance is checked as any other, so nothing
+      invalid is offered. **Order**: a reused replacement that is also one of the pool's keeps the number it has
+      there (so what searching finds is where it was, and is not marked); only one the pool does not have is
+      numbered among the reused (`Chosen::reused`), and an instance with any such has `REUSED_KEY` (`SEEDED_KEY - 1`)
+      in front of its numbers. The final order is: found by searching, then with a reused replacement, then (as before)
+      read off the diagram (`[SEEDED_KEY, way, REUSED_KEY?, numbers]`), then inverses (`INVERSE_KEY` first). The
+      candidates are tried first, so `MAX_SUBSTITUTIONS` reaches them. Option label: "... (replacement used before)".
+      `reuse` is `serde(default)` on (stored limits and recorded actions read as before), goes to the worker with the
+      other limits, and is off in the sweeps of `instance_sweep.rs` (`capped`) because an existing instance is the very
+      thing reused (trivially found); `known_gaps_and_the_replacements_that_existing_instances_were_made_with` reports per
+      schema, with the instance itself removed from the signature (the honest measure), which of `KNOWN_GAPS` now
+      pass. Tests: `inference::tests::a_replacement_used_in_an_existing_instance_is_offered_for_a_placeholder_nothing_mentions`
+      (synthetic: none without an instance, none with the flag off, valid, order) and
+      `the_reuse_limit_switches_the_heuristic_and_the_option_says_where_it_came_from`. **Measured on the fixture** (release, 5 s per generator, every boundary point, the instance left out of the signature): `ζ[η̇]` (29: `ζ[p]`, `ζ[Tp]`, `ζ[X̊η̇]`) 54 of 54 found (0 without), slowest search 0.5 s; `σ[η̇]` (38) 8 of 8 (0 without), 0.19 s; `ζ[η̇′]` (47) 0 of 24 still missed (its instance replaces only `Ḟ′, Ġ′`, `η̇′` stays itself, nothing to reuse); `−₍₂₎ congr` (97) found only with the instance itself present (4 of 4), 0 of 4 left out.
+    - **Known gaps**: instances made by hand for `ζ[η̇]`, `σ[η̇]` (`ζ[p]`, `ζ[Tp]`, `σ[T/Ḟ, 1/Ġ, p/η̇]`) are not inferred
+      (`KNOWN_GAPS` in `instance_sweep.rs`): they depend on a transformation `η̇` that the cells they attach along do not mention,
+      so nothing in the diagram says which one is meant (offering every 5-cell of the signature of the right type gave 272 options
+      and never finished in 20 s), and `−₍₂₎ congr` (97), which has `ι₁, ι₂, ḣ` that only the hand-made instance says anything
+      about. The direction of a schema whose side has no cell that depends on placeholders is searched blind, as before.
   - Debug hooks: `__homotopy.dispatch` takes `{"SelectPoint": [point, weak_units]}` (limits from the
     settings) and `{"SelectPointWith": [point, weak_units, {"enabled":..,"generator_ms":..,"max_dimension":..}]}`;
     a point is a list of `{"Singular": n}`, `{"Regular": n}` or `{"Boundary": "Source"}`.
@@ -614,15 +692,19 @@ indicator: see "Laying out diagrams" below.
     over the edges of the scaffold (1 to 60 microseconds on the examples).
     - *Identity*: a union-find over (position, singular height) pairs, joined along every edge of the
       scaffold `Depths` keeps by the singular image of the rewrite (`cone_views`, `for_each_image`: each height
-      of the source goes to one of the target; a cone with several source heights takes them all to one),
-      **when the cell (`max_generator().generator`) is the same at both ends**. A different cell means
-      something happens there (surfaces end on a line, lines meet at a 3-cell), so the associator's four lines
-      and its 3-cell point are different sheets, and a line is one sheet along all of its length whatever
-      its neighbours do (checked in the browser: the 2-cell `m` has the same `S9` at `[T,S0]` and `[R1,S0]`).
-      Tried first and dropped: joining everything that is carried one to one and cutting only where three or
-      more heights are carried into one: that cut every line that has surfaces ending on it (a line is a
-      junction of the surfaces at every one of its positions) into one sheet per position. A cup is then two
-      sheets (the two arms) and the cell of the cup between them.
+      of the source goes to one of the target, and says whether it was carried by the shift or by a cone and the
+      cone's `source_len()`), **when the height is carried one to one**: by the shift (in no cone) or by a cone
+      with one source height, whatever the cells at either end. So a surface, the lines and points that lie on
+      it (`X` on `𝒟`) and the lines where it begins or ends (`U`, `U⁻¹` for `𝒞`) are one sheet, and a line
+      with a bead on it too. Never joined across a cone with `source_len() >= 2` (sheets merging: the sources
+      stay distinct, which is what a meeting is) or `0` (a sheet beginning); the merged height is joined to what
+      is carried into it one to one from other neighbours. Before, heights were joined only when the cell
+      (`max_generator().generator`) was the same at both ends, which cut a surface in pieces at every line on or
+      bounding it (user's `branch_point.hom`, a 3-diagram with two surfaces: six pages at the vertex, two
+      expected). An earlier attempt at joining one to one was dropped because it went with a rule for meetings
+      that counted neighbouring positions; the rule below does not. Tested: `homotopy-model/tests/sheet_meetings.rs`
+      (`a_surface_with_lines_on_and_along_it_is_one_sheet`, on `tests/fixtures/branch_point.hom`, always runs),
+      `homotopy-core/tests/sheets.rs` (`sheets_have_the_same_identity_along_every_edge`: one to one gives one id).
     - *Foremost*: the sheet is not hidden by another anywhere (`hidden == 0`), or is the drawn one at more of
       the positions it shares with others than it is hidden at. A sheet alone everywhere is foremost; of two
       strands that overlap on only a part of their length (`crossing`, `half_braid`) one is foremost along
@@ -633,16 +715,25 @@ indicator: see "Laying out diagrams" below.
       sheet information is lost: such an edge is a sparse identity then an edge of the last coordinate, which
       is kept. Tested against the scaffold with every edge (`leaving_out_regular_slices_loses_no_unit_cone`).
       Identity is checked on kept edges only: across the diagonals it differs where the way round passes a
-      junction, which cuts the sheet.
-  - **Where sheets meet: stacks of pages and echoes** (`Depths::sheet_boundaries`, `sheets_meeting_at`, `echoes`;
+      height that is merged with others, which cuts the sheet.
+  - **Where sheets meet: stacks of pages and echoes** (`Depths::sheet_boundaries`, `sheets_meeting_at`, `meeting_pages`,
+    `echo_sheet`;
     `homotopy-graphics/src/svg/marks.rs` for the geometry; `diagram_svg/marks.rs`; setting *Show where sheets meet
     (fans and echoes)*, still `sheet_outlines`, on by default; workspace diagram only). Only at *points* of the
     picture (every coordinate singular: where the cells are). **A meeting is where several distinct sheets of
-    a neighbouring position become one**: a height `z` at a point that an edge into it takes two or more
-    heights of one neighbour's fibre to (a cone with `source_len() >= 2`), whose source heights are at least two
-    distinct `SheetId`s, **and** whose own sheet is at this position alone (`places(id)`: no other position has
-    the cell). `SheetBoundary { from, to, z, sheet, branches }`, `branches` the distinct sheets merged (the 3-cell
-    of the associator: 5, the vertex of `start`: 9); `Sheet::merges` is the same per height; there is no
+    neighbouring positions become one**: `M(p, z)` is the set of distinct `SheetId`s that cones with
+    `source_len() >= 2` along edges into `(p, z)` carry into `z` (made for every node). A point `p` and height
+    `z` is a meeting iff `|M(p, z)| >= 2` and no neighbour `q` with an edge `q -> p` carries some height `h`
+    one to one into `z` with `M(q, h)` containing `M(p, z)`: the merge is new at the point and not the
+    continuation of a seam (a wire whose side sheets end on it merges the same sheets at every point of
+    the wire). **Refinement found on the fixture**: with the rule as first stated, the one vertex of `start` was
+    not a meeting, because it sits at the end of such a seam (the wire below it merges the same two surfaces and
+    carries the height into it one to one; on the other side of the vertex there is one sheet, and no merge). So
+    a seam goes on through the point only if the neighbours that continue it are on *both* sides along one
+    coordinate (two distinct `q` whose keys differ from the point's in that one coordinate); one side only is
+    where the seam ends, and the point is a meeting. It used to be "and the sheet at `z` is at this position alone" (`places`), which does not work
+    once the merged height is joined to its neighbours one to one. `SheetBoundary { from, to, z, sheet, branches, pages }`, `branches` the distinct sheets merged (the 3-cell
+    of the associator: 5, the vertex of `start`: 2, after the change to identity of sheets described above; it was 9) and `pages` which, see below; `Sheet::merges` is the same per height; there is no
     `SheetBoundaryKind` any more.
     - **Why it was wrong before** (user, on the workspace and on `p`/`ε`: "every vertex on overlapping sheets is
       marked", "that screenshot is of p, which has only one sheet"). The rule was "three or more edges carry a
@@ -654,8 +745,8 @@ indicator: see "Laying out diagrams" below.
       the vertex "merged" three of them although no edge joins two heights. A cone that joins heights is what a
       meeting is made of. The second condition is for what that leaves: where the sheets beside a wire end on it
       (two heights in the region, one on the wire) the cone joins them at every point of the wire, including the
-      ones at the heights where something else happens; the wire's sheet is the same cell at the next point, so it
-      is not at this one alone, and nothing happens here. Tested on the tangent categories project
+      ones at the heights where something else happens; the wire's neighbouring point merges the same sheets, so
+      the merge is a continuation, and nothing happens here. Tested on the tangent categories project
       (`homotopy-model/tests/sheet_meetings.rs`, with `HOMOTOPY_TANGENT_FIXTURE`; skipped without): `p` and `ε`
       have none and no echoes; the workspace has one (at its one dot, `[S0,S0]`); the target of the definition of
       `T(Tp)₍₂₎ → (T²p)₍₂₎` (a diagram of the shape of the user's, 3 dots and 2 more) has exactly one at each of
@@ -681,27 +772,52 @@ indicator: see "Laying out diagrams" below.
       vertices** (`view_sheet_marks` is called after the surfaces and the highlight under them), so that wires
       pass over it, and the vertex dot over its middle; in a `g.sheet-marks`
       (`data-fans`/`data-echoes`), made once for the prepared diagram (`OnceCell`).
-    - **Echoes** (`Depths::echoes(wire)`, at most `MAX_ECHOES` = 3), only on the wires that leave a meeting (so,
-      now, only those of the dots that are meetings): a wire (a segment between a meeting and the
-      position beside it) gets one echo for each *step* it is behind the front-most of the wires at that point.
-      A wire's layer is the height `z` that the hover marks as drawn at the position beside the point
-      (`node_depth`), and a step is a different `z` among the wires there, so the wires of the first layer have
-      none and the echoes say which wires go into which layer. (Tried first: the edge depth at the vertex, which is
-      0 for every wire at `start`'s vertex and so said nothing.) Wires with no drawn sheet have none. On the
-      associator one wire has one; at `start`'s vertex the three from the top, which are on the second layer. Each
-      echo is the wire's own path (the layout's curve) again, translated by a few pixels to the up and right side
-      of the wire (`echo_side`), in the wire's colour, stroked with a gradient (`reach_from`: 36px from the
-      vertex) that fades out, over a paler wider one for contrast. The gradient element is made with `VTag`
-      because `html!` lowercases `linearGradient`. **They are under the wires too** (user: the echo "is
-      visible over the top wire" where a wire braids in front): the layer is under every wire and vertex, so a
-      wire that crosses an echo hides it, whichever of the two is in front (wires hide each other by masks, not by
-      the order they are drawn in, so no echo can be put "just under its wire").
+    - **A page is a sheet** (user after PR #15: "since the ellipses of the fan are supposed to each represent a
+      sheet, some of them should vanish when scrolling through sheets"). `SheetBoundary::pages` is a
+      `Vec<Page { sheet, depth }>`, one for each distinct sheet merged into the height, **from the farthest back
+      to the nearest**: `depth` is the sheet's height `z` in the fibre of the neighbour that carries it in (the
+      nearest, if several neighbours or heights do: a fold), ordered deepest first, ties (different sheets at the
+      same height of different neighbours, which have no order between them) by `SheetId`. So page 0, the smallest
+      ellipse, is the one at the back, and the last, the highest, is the one in front: plates, the one on top the
+      nearest. `Depths::meeting_pages(coord)` is the pages of all of a position's meetings, once each. **Choosing a
+      sheet** (Shift+wheel, `[`, `]`, Tab: an *explicit* choice only, `chosen_sheet`, not the default) over the
+      diagram takes away the pages of the sheets *in front of* the chosen one when it is one of the pages of the
+      fan (`SheetMarks::fan_look`): what is drawn is the pages from the back up to and including its page, which is
+      then the top of the stack (its rim is stronger, `sheet-mark--chosen`). A choice that is not a page of the fan
+      changes nothing there, and with none all pages show. With more than `MAX_PAGES` the pages drawn are the last
+      four of those left, so that the geometry of a page is by its *rank among the pages drawn* (`start`'s vertex has two
+      pages now, so nothing is left out there; with nine, as before the identity of sheets was by one to one
+      carrying, the four nearest were drawn). **Like the dimming and the highlight, it is done to the elements that are
+      there** (`DiagramSvg::apply_marks`, from `rendered`, `refresh` and `leave`: `d` and attributes written
+      directly, only when they changed; the diagram does not render again). `SheetMarks::{fan_look, echo_look}` are
+      pure (unit-tested natively); the fans have `data-fan`/`data-sheets` ("S2 S3" at `start`, for tests) and the
+      echoes `data-echo`/`data-sheet`.
+    - **Echoes** (`Depths::echo_sheet(wire)`), only on the wires that leave a meeting: the wire (a segment between a
+      meeting and the position beside it) is on the sheet that is drawn at the position beside the point
+      (`node_depth`, as the hover marks it), and gets an echo **of that sheet** if it is one of the pages there and not
+      the last (nothing is in front of the front page, so there is nothing to show; wires with no drawn sheet, or on
+      a sheet that is not a page, have none). The echo (user after PR #15: "the echo for a wire should be 'at' a
+      particular sheet, start at the ellipse at that sheet and go 'under' all ellipses above that sheet") *begins at
+      the rim of its sheet's page* (`marks::leave_page`: the stretch of the wire's polyline from where it leaves that
+      page's ellipse, 36px on, the wire followed from the end by the vertex, which is inside every page) and runs
+      **under the pages of the sheets in front of it**: each echo has a mask (`mask` with a white rect and a black
+      path, `sheet-echo-veil`, at 0.62) of the closed outlines of those pages, so that where it passes under them it
+      is dimmed (not hidden: the pages have no backing of their own) and outside the stack it is as it was. It is the
+      wire's own path (the polyline, now, not the layout's curve: it starts mid-wire) translated a few pixels to the up
+      and right side of the wire (`echo_side`), in the wire's colour, stroked with a gradient (36px, fading out) over
+      a paler wider one for contrast; the gradient is made with `VTag` because `html!` lowercases `linearGradient`.
+      One echo for each wire (it used to be one copy for each step behind: `MAX_ECHOES` and `Depths::echoes` are
+      gone, the depth is now the page). With a choice (above) the echoes of the sheets whose pages vanished are hidden
+      (`display="none"`), the others begin at the page they have *now* and run under the pages left in front. On the
+      associator one wire has one; at `start`'s vertex three (the wires on the back surface; the front surface's page has none). **They are under the wires too** (user: the echo "is visible over the top wire" where a wire braids in
+      front): the layer is under every wire and vertex, so a wire that crosses an echo hides it, whichever of the two
+      is in front (wires hide each other by masks, not by the order they are drawn in, so no echo can be put "just
+      under its wire").
     The tooltip says "sheets merge or split here" at a meeting. Gaps: where several wires leave in nearly one
-    direction (the three at `start`) their echoes overlap; an echo of a front wire is also hidden by a wire behind
-    it that crosses it (rare: within 36px of the vertex); the 3D view has none; a meeting where an `N`-fold
-    merging cone is at a position that is also a vertex of the same cell elsewhere (a cell that appears at two
-    points of the picture and is joined by an edge) is not marked, which is the price of "this sheet is here
-    alone".
+    direction (the three echoes at `start`) they overlap; an echo of a front wire is also hidden by a wire behind
+    it that crosses it (rare: within 36px of the vertex); the 3D view has none; a merge that a neighbour already
+    has, with all the same sheets carried one to one into the height, is taken for the continuation of a seam and
+    not marked (two vertices of one cell next to each other in the picture).
   - **Highlighting a sheet** (`diagram_svg/sheet_highlight.rs`; `Depths::sheet_places`, `sheet_ids_at`). The
     current sheet of the stack under the pointer (the one chosen with Shift+wheel, `[`/`]`, Tab, or the
     default; the outer sheet when one is fixed) is highlighted over the whole diagram, wherever it is: the
@@ -739,13 +855,70 @@ indicator: see "Laying out diagrams" below.
     of the same generator and step are merged as before, so the elements are those of `build` split by
     step (`build_shaded` returns each with its step; `build` is the same with step 0): no extra DOM. The
     step is `data-thickness` on the colour path, and `styles.css` has `filter: brightness() saturate()` for
-    steps 1 to 3 (0.92, 0.84, 0.75): darker and a little more saturated. **Placeholders**: the hatching is a
-    separate path over the surface, so the filter does not touch it, and both stripe colours stay visible
-    (the light stripes on black are over a path that is already as dark as it goes). Changing the setting
-    prepares the diagram again (the grouping is made then); a diagram whose surfaces all have as many sheets
-    has no steps. On by default because the steps are subtle (about 8% each); the exports (`GraphicElement::build`)
-    do not shade. Gaps: a CSS filter per shaded path (one per generator and step, not per surface); the 3D
+    steps 1 to 3 (**0.84, 0.70, 0.56** and 1.25, 1.5, 1.75: darker and more saturated; they were 0.92, 0.84, 0.75
+    and 1.1 to 1.3, which the user found "a bit too subtle; exacerbated by the fact that there must always be a wire
+    at which a sheet begins and ends, so you're never directly comparing two adjacent shades, you're only ever
+    comparing them across a wire": a step is now about 15% of the brightness;
+    a CSS filter, not an overlay, so as to keep one element per generator and step and the hatching untouched).
+    **Placeholders**: the hatching is a separate path over the surface, so the filter does not touch it, but the
+    colour under it gets darker, so `stripes_of` chooses the stripes for the colour *as shaded*
+    (`Color::dimmed(SHADE_BRIGHTNESS[step])`, then `stripes()`: light stripes below luminance 0.05 as before);
+    `SHADE_BRIGHTNESS` (`homotopy-graphics/src/style.rs`) and the stylesheet say the same, which a test in
+    `diagram_svg.rs` checks. Changing the setting prepares the diagram again (the grouping is made then); a diagram
+    whose surfaces all have as many sheets has no steps. On by default; the exports (`GraphicElement::build`) do
+    not shade. Gaps: a CSS filter per shaded path (one per generator and step, not per surface); the 3D
     view is not shaded; a surface whose sheets are all hidden by a wire is still counted.
+  - **The veil: rear regions** (`Depths::rear_region`, `drawn_sheet`, `GraphicElement::merged_surfaces`,
+    `build_placed`, `DiagramSvg::view_sheet_veil`; its own setting *Veil what is on a back sheet*, `sheet_veil`, on by
+    default, workspace diagram only; user after PR #15: "in `start`, the entire right side of the diagram is actually on a
+    back sheet. It'd be good to indicate that somehow; a translucent overlay, perhaps", and after sheets became whole
+    surfaces: "veil only rear regions", correct towards the earlier look). **Regions are veiled by the rear rule; wires and vertices
+    are faded by pieces** (below; user: "regions, and the structures that would naturally be in them, veiled like
+    before"). A region (position with no `node_depth`) is *rear* when (1) its fibre has
+    at least two heights (a region with one sheet is never rear, so nothing is veiled in a diagram with one sheet
+    everywhere), and (2) it is not the case that the bordering drawn positions that are informative all draw its nearest
+    sheet. The *bordering drawn positions* are the positions that the edges out of the region's node go to in the scaffold
+    (region to wire to point) that have a `node_depth`; one is *informative* if the sheet it draws (`drawn_sheet`) is one of
+    the region's own sheets (`sheet_ids_at`). The region is front iff there is at least one informative neighbour and every
+    informative neighbour draws the region's nearest sheet (`z = 0`). In words: a region is shown as behind when the wires
+    and vertices around it that are on its own sheets are not all drawn on its nearest sheet: what is drawn around it is on a
+    sheet that is behind another there, or nothing around it says it is in front. **Why not `foremost`** (the rule of the
+    commit before): once sheets are whole surfaces, `start`'s two big surfaces are each in front of the other somewhere,
+    so neither is foremost and everything past the first column was veiled. `Sheet::foremost` stays (the tooltip's *front*
+    tag). On `start`: R1 to R3 are not veiled (their wires S1 to S3 draw the nearest surface; the white wire draws a sheet
+    that is not one of the region's, so it is not informative), R4 to R7 and the top boundary row are (the wires S4 to S6 draw
+    the one behind), the region right of the white wire below the vertex and `[S0,R1]` have no informative neighbour and are,
+    the first column is one sheet and is not; on `branch_point.hom` the region of `C` behind `D` is veiled (bordered by the
+    `U` wires, drawn on `C`) and the regions of `D` alone are not (tests: `homotopy-model/tests/shading.rs`,
+    `sheet_meetings.rs`, `homotopy-core/tests/sheets.rs`). **Wires and vertices: pieces** (`Depths::on_back_piece`, `SheetData::pieces`/`piece_foremost`): a second,
+    separate labelling that does not touch `SheetId`, meetings, pages, echoes or highlighting. It is the identity of sheets before
+    916e7214: a union-find joining (position, height) along an edge when the height is carried (any cone) *and* the cell
+    (`max_generator().generator`) is the same at both ends, so a surface is cut at every line on or bounding it. A piece is
+    foremost by the same rule as a sheet (`hidden == 0 || visible > hidden`, over positions with a `node_depth` and size >= 2). A
+    wire or vertex is faded (`Depths::faded`; `data-veiled="1"`, `opacity: 0.4`: an overlay would also cover the front wire that
+    crosses it, as wires hide each other by masks) iff it is **drawn behind a nearer sheet here** (`node_depth > 0`: the height drawn
+    is not the nearest) **or** the piece of its drawn height is not foremost (in a braid the strand behind,
+    `homotopy-core/tests/sheets.rs`, `the_strand_behind_in_a_braid_is_faded`). The first was added after the user's `behind.hom`
+    (`homotopy-model/tests/fixtures/behind.hom`, `what_is_drawn_behind_a_nearer_sheet_is_faded`): in `Cell 8` the lines `U̇`, `U̇⁻¹`
+    of `𝒞` are drawn behind the surface `𝒟`, in `γ` the line `Ẋ` of `𝒟` behind `𝒞`, and the user expected those faded; pieces alone
+    faded none of them (each is the drawn one wherever it is). On `start` it fades the wires S4 to S6 (drawn on the surface behind)
+    and not S1 to S3. The veil and the fading were made stronger at the same time (veil fill 0.3 to 0.45, fading 0.55 to 0.4): the
+    user could not tell what was veiled. **One overlay path for the surfaces**: the visible triangles of
+    rear regions (by `surface_position`), merged as the surfaces of the drawing are (outlines, so no seams:
+    `merged_surfaces`, with `orient_surface`), made once when the diagram is prepared (`PreparedDiagram::veil`, with the
+    shading: `Overlays { shade, veil }`, a change of either prepares again), a white fill at 0.45 (`.sheet-veil`, frosted)
+    drawn **between the surfaces and the wires**. Cost: a walk over the edges out of each region's node, with the sheet
+    data (made once). Gaps: pieces and sheets are two notions of identity side by side (a wire can be on a front sheet and a back piece);
+    a region with several sheets and no wire or vertex of its own
+    sheets around it is veiled whatever it shows; the neighbours are those of the scaffold, which leaves out some
+    regular slices; the 3D view has none; the surfaces of a placeholder are veiled over their hatching.
+  - **Why hovering at the right of `start` highlighted a whole sheet** (user: "hovering over a 2-cell on the top
+    sheet/on the left gets me exactly that 2-cell, but on the bottom sheet/on the right gets me the entire bottom
+    sheet"). With identity by cell, in the regions there were two sheets of the one cell, a small patch and a large
+    layer it lies against, and the current row was the nearest, a patch on the left and the large layer on the
+    right. With identity by one to one carrying the surfaces are whole (two in all, `start` has three sheets), so
+    the hover on a region at the right lists the two surfaces and highlights the nearest of them over the whole
+    diagram, as it does anywhere. `Stack`'s default is still the one drawn, else the nearest.
   - **The heuristic** (off by default; `InferenceLimits::narrow_to_sheet`, setting *Heuristic: infer instances
     only from cells near the chosen sheet*, kept with the inference settings): with a sheet chosen, the pool of
     cells for the replacements of placeholders (`Pool::new` in `AttachOptionsJob::new`) is the generators in
@@ -792,10 +965,12 @@ indicator: see "Laying out diagrams" below.
     `Stack` lists the sheets of the shapes of one kind (the regions behind a wire cannot be chosen). Identity of
     sheets (`SheetId`) is only followed for the first coordinate after the position's (the sheets inside a
     sheet have none and are never `foremost`); sheets of the same cell that are never linked by an edge stay
-    different sheets (two separate wires of one generator), and one that is cut by a different cell on it is two
-    (a line with a bead on it is `S1`, the bead, `S2`); "front" is a count (hidden at more positions than drawn),
+    different sheets (two separate wires of one generator), and sheets that are carried into one another only
+    through a merging cone stay different (they are what meets there)
+    (a line with a bead on it, or a surface with a line on it, is one sheet); "front" is a count (hidden at more positions than drawn),
     so two strands that cross over each other in turn are one front and one behind, or neither, by their
-    majority; `Stack`'s default sheet is still the one drawn (`front`), not the foremost one; the fans and echoes mark
+    majority; `Stack`'s default sheet is still the one drawn (`front`, else the nearest: see "Why hovering at the right of
+    `start`"), not the foremost one; the fans and echoes mark
     points only, and shading counts heights (a sheet that comes back to the position counts twice).
 
 New expensive work: write it as a job (or give an existing job another kind of step), label it,
@@ -979,17 +1154,47 @@ and check it with the debug hooks below.
   generators: 8ms per cold preview in the release build, 44ms in the debug build, then microseconds).
   Tests: `homotopy-model/tests/removal.rs` (the cascade, transitivity, no cascade from an instance, undo,
   workspace, preview = deletion on the examples and, with `HOMOTOPY_TANGENT_FIXTURE=<.hom>`, the fixture).
+  **Reasons** (`RemovalReason`, `removal_reasons`, `removal_preview_reasons`, `removal_cascade_reasons`; the node
+  versions are these with the reasons dropped, so there is still one definition of the cascade): each node
+  that goes says why, the first reason the breadth first search finds: `Itself`, `Within(root)` (under a
+  node that goes: folder contents, instances), `Mentions(g)` (diagram), `Substitutes(g)` (an instance whose
+  substitution mentions `g`, as the placeholder or in a replacement) or `DependsOn(g)` (lists a removed
+  placeholder). `dependents_index` keeps a `Link` for each (node, generator). `check_reasons` in
+  `removal.rs` checks that every reason is true (the generator it names goes earlier) for every generator of
+  the examples and the fixture.
   **Preview in the signature** (`app/signature/removal_preview.rs`): while the pointer is on the delete button
-  of a row being edited, or the button has the focus (it is a focusable `role=button` with `aria-describedby`
-  the note), `show` computes `removal_preview(node, 16)`, a few diagrams per step and yielding between
-  (`TimeoutFuture(0)`), saying "Checking..." until it is done, then writes to the DOM directly like the
-  tooltip: rows have `data-node`; those that go get `data-removal` (tint and strike-through in
-  `styles.css`), the nearest row on show that holds some out of sight (a closed folder, a schema with its
-  instances closed) gets `data-removal-inside="N"` (a "-N inside" badge), and `.signature__removal-note`
-  under the row says "Deletes N more (M out of sight)" (for a folder: "N generators inside and M more
-  outside it"), with the names in its `title`. `hide` clears it all (mouse leave, blur, click, and the
-  row's `destroy`: a row that goes never sees the pointer leave). `plan` is the pure part (tested natively).
-  There is no confirm step, so nothing else lists the names. Nothing re-renders the signature.
+  of a row being edited, or the button has the focus (a focusable `role=button`), `show` computes
+  `removal_preview_reasons(node, 16)`, a few diagrams per step and yielding between (`TimeoutFuture(0)`),
+  saying "Checking..." until it is done. Rows are written to directly like the tooltip: they have
+  `data-node`; those that go get `data-removal` (tint and strike-through in `styles.css`), the nearest row on
+  show that holds some out of sight (a closed folder, a schema with its instances closed) gets
+  `data-removal-inside="N"` (a "-N inside" badge). The note under the row is **`RemovalBox`**, a small
+  component of its own (registered by node in a thread-local, told what to show by `tell`, so only it
+  renders): "Deletes N more (M out of sight)" (for a folder: "N generators inside and M more outside it"),
+  which, when there is something to list, is a button with a triangle (`aria-expanded`). Expanded, it lists
+  the generators that go in groups (`Group`: *In this folder*; *Mentioning or depending on it*, for a folder
+  *Outside it ...*; *Instances*), each name with KaTeX (`TexSpan`, as `inference_notice`), the reason ("mentions X",
+  "depends on placeholder X", "instance of X", "in the folder") and nothing rendered until it is expanded, at most
+  `MOST_LISTED` = 50, then "and N more". `plan` is the pure part (tested natively, with the reasons).
+  Clicking a name (`go_to`) opens the closed folders and instances above it (`closed_above`: the view-only
+  `ToggleFolder`/`ToggleInstances`, no history), waits for the row to be drawn (up to 1s), refreshes the
+  marks, scrolls it into view (`nearest`) and flashes it (`data-removal-flash`, 1.4s). Expanding scrolls the
+  box into view.
+  **Staying open.** The box has to be reachable: it is *held* (`Hold`) while the pointer is within `GRACE_PX` = 40
+  of the rectangle that holds the button and the box (so the way between them counts: window `pointermove`, the
+  only listener work while it is on show; `Session` keeps the listeners, dropped a tick after `hide`) or the
+  keyboard focus is in either (`focusin`/`focusout`, only `:focus-visible` counts: a box clicked with the mouse is
+  held by the pointer), and closes `CLOSE_AFTER_MS` = 300 after neither holds (an epoch on `Hold` changes
+  makes a timer that is out of date do nothing), at once on `Esc` (focus inside goes back to the button without
+  showing it again: `QUIET_FOCUS`) or a `pointerdown` outside both. Going to a name *pins* it until the pointer
+  next moves (the signature may have moved the box from under it; a `pointermove` at the position of the last
+  press is the browser saying where the pointer is again and is ignored). Keyboard: Tab from the button goes
+  into the box (it is not next in the tab order), Shift+Tab from its first control goes back. `hide` clears the
+  marks (mouse leave is no longer a hide), and the box's `destroy` (a row that goes never sees the pointer
+  leave) calls `forget`. Nothing re-renders the signature (tested: no DOM change outside the box and the row
+  marks while hovering). There is no confirm step, so the list is the only place the names are. Gaps: the 40px
+  is of the union rectangle, so a tall expanded box makes a large area; touch has no hover (the button
+  deletes at once, as before); the list is not virtualised (50 names).
 
 - **Settings drawer** (`app/settings.rs`, `components/help_tip.rs`). The drawer shows titles, controls and a
   line of *status* only (`settings__note`: when the last backup was, why backups do not work, inference
@@ -1007,6 +1212,88 @@ and check it with the debug hooks below.
   the `output`, which would replace the node Yew updates); settings that cost nothing to change (`live`:
   the inference dimension, the contraction step) also take effect on `input`, the 3D ones on `change` only
   (each change rebuilds geometry or the renderer). Ids are `help-<slug>` and `setting-<slug>`.
+
+## Rotating the cut: other pairs of dimensions in the 2D view
+
+User request: see every pair of dimensions, not only the top two, with Ctrl+wheel over the diagram
+(the pinned one stays, the other scrolls and wraps round; the picture keeps the canonical orientation:
+the higher dimension is vertical). Files: `homotopy-core/src/axes.rs` (`Axes`, the permutation),
+`homotopy-graphics/src/svg/pair.rs` (`PairPicture`), `homotopy-model/src/rotation.rs` (`Rotation`, the
+wheel's stepping), `homotopy-web/src/app/pair_svg.rs` (the view), `app/rotation_gesture.rs` (the wheel
+and Ctrl), `homotopy-model/tests/axes.rs`.
+
+- **What a pair means.** Coordinate `k` of an `n`-diagram is the `k`-th zigzag from the outside, dimension
+  `n - k`. A pair `(a, b)`, `a < b`, puts coordinate `a` (the higher dimension) on the vertical axis and `b` on
+  the horizontal one, whichever was chosen first. The others are *projected*: those after `b` are in the fibre
+  of each point, exactly as the usual view treats the coordinates after the second (depth, region colour is the
+  fibre's greatest cell); those before `b` that are not `a` (outside `a`, or between) are **layers**: a point of
+  the picture is there once for each singular height of them. Layers are ordered by the lexicographic order
+  of their singular heights (outermost coordinate first), lowest nearest (as a lower `z` is nearer in the usual
+  view). Surfaces of all layers are drawn far to near, so the nearest covers the others where it is; then the
+  wires and vertices of all layers, far to near, fainter the farther (`opacity`, `data-layer`): they show
+  through. So this is a view of the *front sheet* along the projected outer coordinates with the others as an
+  x-ray, not a slice: nothing is fixed at a height. Layers use singular heights only (regular heights and
+  boundary faces are not drawn; a coordinate with no singular height at all, an identity slice, leaves a hole).
+  The default pair is the usual view: `the_default_pair_is_todays_view` checks that the elements are the same.
+- **Why not a transposed diagram** (option b). Swapping two coordinates of a diagram (the interchange of its
+  zigzags) rotates cells: the source and target of a cell would be turned a quarter, which is a different cell
+  (its mate or dual) and exists only for invertible or adjoint generators; for a general signature the result is
+  not a diagram. Cutting out a slice (option c) is not a rotation. So the picture is of the same cells seen from
+  another direction (option a): the exploded mesh of all the coordinates up to `b`, projected to the plane.
+- **How (core).** `Mesh`, `make_complex`, `Depths` and `Projection` take a permutation (`new_with`,
+  `make_complex_with`; `Axes::permutation`): the explosion order is unchanged but the coordinate exploded at level
+  `l` is stored at `permutation[l]` in the keys, so the pair shown is at key positions 0 and 1 and the rest after
+  them. `Layout<N>::permuted` does the same to a layout (so the plain layout of `N = b + 1` coordinates is what is
+  made, cached, and sent by the worker; the axes only choose positions). `project_2d` takes the last two
+  entries of the position for `N > 2` (the horizontal, then the vertical). All the renderer's assumptions about
+  "coordinate 0 is vertical, 1 is horizontal" are then true of the keys, so `build_placed` is used unchanged, once
+  per layer. `Projection` takes the inputs and outputs of a point from the edges along the vertical coordinate.
+  Sheets (fans, echoes, veil, shading, highlighting) are not made for these views.
+- **Where it runs.** The whole picture (layout, mesh, projection, elements) is made in the layout worker
+  (`What::Picture { vertical }` in `homotopy_model::remote::layout`, `request_picture`/`response_picture`; the
+  elements are plain bytes, `PairPicture::to_bytes`), so that the page only reads paths. The wire needs the
+  vertical coordinate and `dimension = b + 1`, up to 5 coordinates (`MAX_PICTURE_DIMENSION`). `layout::ask_picture`
+  does it on the page if the diagram weighs no more than `IN_PAGE_PICTURE_WEIGHT` (30), or no worker is ready, and
+  else shows the previous picture dimmed with the "Laying out..." note. Cost (native release, the 5-dimensional
+  workspace of the tangent categories project, 124 to 258 elements): pairs needing 2 or 3 coordinates 20ms, 4
+  coordinates 125ms, 5 coordinates 0.8s, with up to 79 layers; examples in the debug build: 1 to 590ms natively (a
+  4-cell, 27 layers), 25 to 200ms on the page in the wasm debug build for the small diagrams. Not a job (nobody
+  asked for it, nothing to cancel), like the layouts.
+- **State.** `View::rotation: Option<Rotation>` (`#[serde(skip)]`: not in files), `Workspace::axes()` is the pair
+  when it is not the default. `Action::SetRotation(Option<Rotation>)` is *view only*: `State::start` applies it with
+  `History::amend` and returns `Done(false)`, like opening a folder (no history step, no undo, allowed while a
+  task runs). Each snapshot has its own view, so undo goes back to the view of that step. The rotation is dropped
+  when the view is not 2D, when the diagram no longer has the coordinates, and on any slice (`DescendSlice`,
+  `AscendSlice`): the coordinates are those of the visible diagram.
+- **The wheel.** `rotation_gesture.rs`: a non-passive capture-phase `wheel` listener on the window, only for Ctrl
+  over `.panzoom` and only when the view is 2D with 3 or more dimensions visible (otherwise Ctrl+wheel is the
+  browser's page zoom); it cancels the event, so neither the page zooms nor the panzoom turns it into a change of
+  slice. A trackpad pinch is a Ctrl+wheel to the browser and so also turns the cut. Steps accumulate 50 pixels of
+  `deltaY`. Plain wheel is still the slice, Alt+wheel and the buttons are still the zoom (nothing changed for them).
+  `Rotation::step`: the scrolled coordinate goes to the next of *all coordinates but the pinned one* (wheel down is
+  the next coordinate, a lower dimension), round the end, so it passes the top dimension when that is not pinned
+  and the pin never changes while Ctrl is held. **Release** (`keyup` of Control, or the window losing focus):
+  the pin becomes the higher dimension of the two shown (user: "the higher dimension is always the pinned one, but
+  don't update until ctrl is released"). Consequence to check with the user: from the usual view the pin is the top
+  dimension, so the wheel only ever reaches the pairs that contain the top dimension `(0, k)`; the other pairs
+  are shown with `Rotation::new` (debug hook `{"Rotate": [pinned, scrolled]}`) but have no way in from the keyboard.
+- **Display.** `PathControl` draws `V` for the coordinates shown and `P` for those projected, wherever they are,
+  and a note "x: dim 3 . y: dim 5 (pin)" naming the dimension on each axis with the pinned one marked, whenever the view
+  is turned (including the usual pair with the pin moved).
+- **Interaction.** View only: the diagram does not take clicks, drags, drops or hover (a point of this picture
+  is not a point that the model's actions understand), the slice buttons are hidden, and the workspace says "View only
+  in this orientation: rotate back to the top two dimensions to edit". The SVG export takes the picture (same id).
+- **Tests.** `homotopy-model/tests/axes.rs` (every pair of every example diagram draws; the default pair equals
+  today's elements; a 3-cell seen along coordinates 1 and 2 is its slice: same wires, vertices and cells; layers; the
+  picture as bytes; the worker's picture equals the page's; the cost on a fixture with
+  `HOMOTOPY_TANGENT_FIXTURE`, ignored), `rotation::tests`, `homotopy-web/tests/tasks.rs`
+  (`turning_the_view_is_shown_not_done_to_the_project`). Browser (debug build): Ctrl+wheel over a 3D and a 4D
+  example cycles the pairs, `__homotopy.state().rotation` is `[vertical, horizontal, pinned]`.
+- **Gaps.** No hover, tooltips, clicks or homotopies; no sheets cues; no 3D; pairs without the top dimension
+  not reachable with the wheel (above); more than 5 coordinates exploded is not drawn (`Axes::MAX_EXPLICIT`: in diagrams of 6 or more
+  dimensions the pairs with the horizontal coordinate 5 or more are skipped by the wheel and refused by `fits`);
+  layers are by height, not by true depth, so the order between layers of different outer slices is a
+  convention; picture ids and the `Laying out...` note are shared with the other view.
 
 ## Policy: heuristics
 

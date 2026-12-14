@@ -22,6 +22,8 @@ declare_settings! {
         sheet_outlines: bool = true,
         // In the same view: shade the surfaces that have more sheets behind them.
         sheet_shading: bool = true,
+        // In the same view: veil the regions that are shown as behind.
+        sheet_veil: bool = true,
         autosave: bool = true,
         // A heuristic: a click on one cell offers the cell's definitions first.
         offer_definitions: bool = true,
@@ -31,6 +33,8 @@ declare_settings! {
         infer_max_dimension: u32 = 7,
         // A heuristic: only look for instances among the cells near the chosen sheet.
         infer_narrow_to_sheet: bool = false,
+        // A heuristic: try first the replacements that existing instances were made with.
+        infer_reuse: bool = true,
         // Set for the session after searches ran out of time, not part of the kept settings.
         infer_suspended: bool = false,
 
@@ -140,6 +144,14 @@ impl Component for SettingsView {
                     }
                     {
                         Self::view_checkbox_with_help(
+                            "Veil what is on a back sheet",
+                            SHEET_VEIL_HELP,
+                            AppSettings::get_sheet_veil(),
+                            AppSettings::set_sheet_veil,
+                        )
+                    }
+                    {
+                        Self::view_checkbox_with_help(
                             "Back up my work in this browser",
                             AUTOSAVE_HELP,
                             AppSettings::get_autosave(),
@@ -192,6 +204,14 @@ impl Component for SettingsView {
                             NARROW_HELP,
                             AppSettings::get_infer_narrow_to_sheet(),
                             AppSettings::set_infer_narrow_to_sheet,
+                        )
+                    }
+                    {
+                        Self::view_checkbox_with_help(
+                            "Heuristic: try replacements used in existing instances first",
+                            REUSE_HELP,
+                            AppSettings::get_infer_reuse(),
+                            AppSettings::set_infer_reuse,
                         )
                     }
                     {
@@ -349,13 +369,15 @@ impl Component for SettingsView {
 /// The explanations of the settings, which are shown in a popover after the title (see
 /// [`HelpTip`]): one or two short sentences each.
 const MOUSE_UNDO_HELP: &str = "Mouse back and forward buttons, and Alt+Left and Alt+Right, undo and redo instead of leaving the page. The browser's own back button undoes too while this is on; turn it off to leave with it.";
-const SHEET_OUTLINES_HELP: &str = "In 2D views of higher-dimensional diagrams, draws a fan where sheets meet (a page for each) and an arc where one ends, with faint echoes of wires on layers behind. Computed from the diagram, not guessed.";
+const SHEET_OUTLINES_HELP: &str = "In 2D views of higher-dimensional diagrams, draws a fan where sheets meet (a page for each sheet, the one in front on top) with faint echoes of wires that go into sheets behind. Choosing a sheet over the diagram takes away the pages in front of it. Computed from the diagram, not guessed.";
 const SHEET_SHADING_HELP: &str = "A surface is drawn darker (up to three steps) the more sheets pass through it, compared with the thinnest surface in view. Changing it redraws the diagram.";
+const SHEET_VEIL_HELP: &str = "In 2D views of higher-dimensional diagrams, covers with a pale frosted veil the regions that are behind: those where the wires and vertices around them that are on their own sheets are not all drawn on the nearest one. Regions with one sheet are never veiled. Wires and vertices drawn behind a nearer sheet, or on a part of a sheet that is behind along its length, are faded. Changing it redraws the diagram.";
 const AUTOSAVE_HELP: &str = "A backup is made a few seconds after you stop changing the project, and offered back after a crash or a closed tab. Turning it off deletes the backups.";
 const DEFINITIONS_HELP: &str = "A heuristic. Clicking a cell first offers its definitions (generators one dimension up with that cell as source or target), with a button to search for everything else. It can miss, but never offers what does not attach.";
 const INFER_HELP: &str = "Searching for attachments also looks for replacements of placeholders that make a schema attach, which can take long in high dimensions. Off: only cells that need no replacements are offered.";
 const GENERATOR_BUDGET_HELP: &str = "The time one generator may take in a search for attachments: matching it, its inverse and reflections and, for a schema, inferring instances. Then the search keeps what it found and moves on (Esc ends the whole search). A search for one generator dragged onto the diagram has no limit.";
 const INFER_DIMENSION_HELP: &str = "Diagrams of a higher dimension than this are not searched for instances. The right end of the slider means no limit.";
+const REUSE_HELP: &str = "A heuristic. For a placeholder that nothing in the diagram mentions, the replacements it has in existing instances of the schema are tried first (marked \"replacement used before\"). It can find instances that the search would not reach; every instance is checked as before.";
 const NARROW_HELP: &str = "A heuristic. With a sheet chosen on the diagram (Shift+wheel, [ or ]), placeholders are replaced only by cells near that sheet. Faster, but can miss instances; it never offers an invalid one.";
 
 impl SettingsView {

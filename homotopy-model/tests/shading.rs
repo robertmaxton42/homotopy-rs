@@ -84,6 +84,35 @@ fn check(name: &str, diagram: &Diagram, layout: &Layout<2>) -> usize {
          (sheets, step) {steps:?}",
         surfaces.len()
     );
+
+    // The veil: the surfaces of rear regions are one path, if there are any; the wires and
+    // points of the elements say which position they are for, and the surfaces none.
+    let on_back = surfaces
+        .iter()
+        .filter(|corners| depths.rear_region(Depths::<2>::surface_position(corners)))
+        .count();
+    let veil = GraphicElement::merged_surfaces(&complex, layout, &projection, |corners| {
+        depths.rear_region(Depths::<2>::surface_position(corners))
+    });
+    assert_eq!(veil.is_some(), on_back > 0, "{name}");
+    assert!(
+        GraphicElement::merged_surfaces(&complex, layout, &projection, |_| false).is_none(),
+        "{name}"
+    );
+    let everything = GraphicElement::merged_surfaces(&complex, layout, &projection, |_| true);
+    assert_eq!(everything.is_some(), !surfaces.is_empty(), "{name}");
+    let placed = GraphicElement::build_placed(&complex, layout, &projection, &depths, |corners| {
+        shading.step(&depths, corners)
+    });
+    assert_eq!(placed.len(), elements.len(), "{name}");
+    for (placed, (element, step)) in placed.iter().zip(&elements) {
+        assert_eq!(placed.step, *step);
+        assert_eq!(
+            placed.position.is_some(),
+            !matches!(element, GraphicElement::Surface(..)),
+            "{name}"
+        );
+    }
     surfaces.len()
 }
 
@@ -134,10 +163,12 @@ fn start_of_the_tangent_categories_project_is_shaded_for_the_sheets_the_hover_li
     assert!(surfaces > 20);
 }
 
-/// The same project: nine sheets meet at one vertex of `start`, with eighteen wires leaving it, and the
-/// three that come from the top are on the second layer where the others are on the first.
+/// The same project: two sheets meet at one vertex of `start`, one page each (the two surfaces,
+/// with the lines on them and along them in them): the back one (depth 1) and the front one
+/// (depth 0), and the wires that are on the back sheet have an
+/// echo of it (three of them), and none is on the front page.
 #[test]
-fn start_has_echoes_on_the_wires_of_the_second_layer_at_its_one_meeting() {
+fn start_has_echoes_on_the_wires_of_the_sheets_behind_the_front_page_at_its_one_meeting() {
     let Ok(path) = std::env::var("HOMOTOPY_TANGENT_FIXTURE") else {
         return;
     };
@@ -162,30 +193,119 @@ fn start_has_echoes_on_the_wires_of_the_second_layer_at_its_one_meeting() {
         .iter()
         .map(|b| (b.to, b.branches))
         .collect();
-    assert_eq!(meetings, vec![(vertex, 9)]);
-    assert_eq!(depths.sheets_meeting_at(vertex), 9);
+    assert_eq!(meetings, vec![(vertex, 2)]);
+    assert_eq!(depths.sheets_meeting_at(vertex), 2);
 
-    let mut behind = vec![];
-    let mut at_the_vertex = 0;
-    for (simplex, _) in make_complex::<2>(&diagram) {
-        let Simplex::Wire(wire) = simplex else {
-            continue;
-        };
-        at_the_vertex += usize::from(wire.contains(&vertex));
-        match depths.echoes(wire) {
-            0 => {}
-            echoes => behind.push((wire[0], echoes)),
-        }
-    }
-    assert_eq!(at_the_vertex, 18);
+    // The pages, from the back: by depth, the deepest first.
+    let pages = depths.meeting_pages(vertex);
+    let depths_of_pages: Vec<usize> = pages.iter().map(|p| p.depth).collect();
+    assert_eq!(depths_of_pages, vec![1, 0]);
+
     let wire = |i, j| {
         [
             SliceIndex::Interior(Height::Regular(i)),
             SliceIndex::Interior(Height::Singular(j)),
         ]
     };
-    assert_eq!(
-        behind,
-        vec![(wire(1, 4), 1), (wire(1, 5), 1), (wire(1, 6), 1)]
+    let mut echoes = vec![];
+    let mut at_the_vertex = 0;
+    for (simplex, visible) in make_complex::<2>(&diagram) {
+        let Simplex::Wire(wire) = simplex else {
+            continue;
+        };
+        if !visible || !wire.contains(&vertex) {
+            continue;
+        }
+        at_the_vertex += 1;
+        if let Some(sheet) = depths.echo_sheet(wire) {
+            // It is a page, and not the front-most.
+            let at = pages.iter().position(|p| p.sheet == sheet).unwrap();
+            assert!(at + 1 < pages.len());
+            echoes.push(wire[0]);
+        }
+    }
+    assert_eq!(at_the_vertex, 9);
+    assert_eq!(echoes, vec![wire(1, 4), wire(1, 5), wire(1, 6)]);
+}
+
+/// The veil on `start`: the regions that are rear are those where what is drawn around them on
+/// their own sheets is not all on their nearest sheet. The first column is one sheet, R1 to R3 are
+/// bordered by wires drawn on the nearest surface, R4 and on by wires drawn on the one behind it,
+/// and the regions with no informative neighbour are rear. Wires and vertices are never rear.
+#[test]
+fn the_right_side_of_start_is_veiled_and_the_left_is_not() {
+    let Ok(path) = std::env::var("HOMOTOPY_TANGENT_FIXTURE") else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let mut state = Proof::default();
+    state.update(&Action::ImportProof(bytes.into())).unwrap();
+    let start = state
+        .signature
+        .iter()
+        .find(|info| info.name == "start")
+        .map(|info| info.generator)
+        .unwrap();
+    state.update(&Action::SelectGenerator(start)).unwrap();
+    let diagram = state.workspace.as_ref().unwrap().diagram.clone();
+    let depths = Depths::<2>::new(&diagram).unwrap();
+    let regular = |n| SliceIndex::Interior(Height::Regular(n));
+    let singular = |n| SliceIndex::Interior(Height::Singular(n));
+    let top = SliceIndex::Boundary(homotopy_core::Boundary::Target);
+    let bottom = SliceIndex::Boundary(homotopy_core::Boundary::Source);
+    // The row above the vertex.
+    for column in 1..=3 {
+        assert!(!depths.rear_region([top, regular(column)]), "R{column}");
+    }
+    for column in 4..8 {
+        assert!(depths.rear_region([top, regular(column)]), "R{column}");
+    }
+    assert!(!depths.rear_region([top, regular(0)]), "R0");
+    assert!(depths.rear_region([top, SliceIndex::Boundary(homotopy_core::Boundary::Target)]));
+    // Below the vertex, right of the white wire: no informative neighbour.
+    assert!(depths.rear_region([regular(0), regular(2)]));
+    assert!(depths.rear_region([bottom, regular(2)]));
+    // At the height of the vertex, right of it.
+    assert!(depths.rear_region([singular(0), regular(1)]));
+    // The first column and the regions of one sheet.
+    assert!(!depths.rear_region([regular(0), regular(0)]));
+    assert!(!depths.rear_region([bottom, regular(0)]));
+    // Nothing that is drawn at a depth is a rear region. No wire or vertex of `start` is on a
+    // piece (the sheets cut where the cell changes) that is not foremost, so what is faded is what
+    // is drawn behind a nearer sheet: the wires right of the middle (S4 to S6, drawn on the
+    // surface behind), and not those left of it (S1 to S3, on the nearest).
+    let mut checked = 0;
+    let mut faded = 0;
+    for (simplex, _) in make_complex::<2>(&diagram) {
+        let position = simplex[0];
+        assert!(!depths.on_back_piece(position), "{position:?}");
+        assert_eq!(
+            depths.faded(position),
+            depths.node_depth(position).is_some_and(|z| z > 0),
+            "{position:?}"
+        );
+        if depths.node_depth(position).is_some() {
+            assert!(!depths.rear_region(position), "{position:?}");
+            checked += 1;
+            faded += usize::from(depths.faded(position));
+        }
+    }
+    assert!(checked > 10);
+    assert!(faded > 0 && faded < checked);
+    for column in 1..=3 {
+        assert!(!depths.faded([regular(1), singular(column)]), "S{column}");
+    }
+    for column in 4..=6 {
+        assert!(depths.faded([regular(1), singular(column)]), "S{column}");
+    }
+    // The veil is made of some of the surfaces, and fewer than all of them.
+    let complex = make_complex::<2>(&diagram);
+    let layout = Layout::<2>::new(&diagram).unwrap();
+    let projection = Projection::new(&diagram, &layout, &depths).unwrap();
+    assert!(
+        GraphicElement::merged_surfaces(&complex, &layout, &projection, |corners| {
+            depths.rear_region(Depths::<2>::surface_position(corners))
+        })
+        .is_some()
     );
 }

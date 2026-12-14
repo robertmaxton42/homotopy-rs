@@ -64,6 +64,29 @@ impl<const N: usize> Layout<N> {
         Ok(Self(positions))
     }
 
+    /// The same layout with the coordinates of every point in a different order: the coordinate
+    /// that was exploded at level `l` is at `permutation[l]` in the new keys (and its position is
+    /// at `N - 1 - permutation[l]` of the new positions, as for the unpermuted layout). Used to
+    /// draw other coordinates than the outermost two: the view shows the keys' first two
+    /// coordinates (see [`crate::axes::Axes`]).
+    #[must_use]
+    pub fn permuted(&self, permutation: &[usize; N]) -> Self {
+        Self(
+            self.0
+                .iter()
+                .map(|(key, position)| {
+                    let mut new_key = *key;
+                    let mut new_position = *position;
+                    for (level, &to) in permutation.iter().enumerate() {
+                        new_key[to] = key[level];
+                        new_position[N - 1 - to] = position[N - 1 - level];
+                    }
+                    (new_key, new_position)
+                })
+                .collect(),
+        )
+    }
+
     /// The points of the layout, with the position of each.
     // Iterators are `must_use` already, which only newer clippies know.
     #[allow(clippy::must_use_candidate)]

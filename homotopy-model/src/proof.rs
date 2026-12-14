@@ -20,7 +20,7 @@ use homotopy_core::{
     expansion::ExpansionError,
     signature::{Invertibility, Signature as _},
     typecheck::{typecheck, Mode},
-    Diagram, Diagram0, DiagramN,
+    Axes, Diagram, Diagram0, DiagramN,
 };
 use im::Vector;
 pub use inference::InferredInstance;
@@ -31,7 +31,7 @@ pub use structure::Structure;
 use thiserror::Error;
 
 use self::homotopy::{Contract, Expand};
-use crate::{migration, proof::generators::GeneratorInfo, serialize};
+use crate::{migration, proof::generators::GeneratorInfo, rotation::Rotation, serialize};
 
 mod signature;
 
@@ -53,6 +53,10 @@ mod structure;
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Serialize, Deserialize)]
 pub struct View {
     dimension: u8,
+    /// Which two coordinates the 2D view shows, if not the outermost two (see
+    /// [`Rotation`]). Only part of what is shown: not kept in a file and not a step of history.
+    #[serde(skip)]
+    rotation: Option<Rotation>,
 }
 
 impl View {
@@ -61,6 +65,20 @@ impl View {
     #[must_use]
     pub const fn dimension(self) -> u8 {
         self.dimension
+    }
+
+    /// The rotation of the view, the usual one if it was not turned.
+    #[must_use]
+    pub fn rotation(self) -> Rotation {
+        self.rotation.unwrap_or_default()
+    }
+
+    /// The pair of coordinates drawn, if it is not the outermost two.
+    #[must_use]
+    pub fn axes(self) -> Option<Axes> {
+        self.rotation
+            .map(|rotation| rotation.axes)
+            .filter(|axes| !axes.is_default())
     }
 }
 
@@ -77,7 +95,10 @@ impl Workspace {
         // Default to 2D unless the diagram has dimension 0 or 1.
         let dimension = diagram.dimension().min(2) as u8;
         Self {
-            view: View { dimension },
+            view: View {
+                dimension,
+                rotation: None,
+            },
             diagram,
             path: Default::default(),
         }
@@ -95,6 +116,36 @@ impl Workspace {
     #[must_use]
     pub fn visible_dimension(&self) -> usize {
         self.diagram.dimension() - self.path.len()
+    }
+
+    /// The pair of coordinates of the visible diagram that the 2D view shows, if it is not the
+    /// outermost two (and the view is a 2D one, and the diagram still has them).
+    #[must_use]
+    pub fn axes(&self) -> Option<Axes> {
+        self.view
+            .axes()
+            .filter(|axes| self.view.dimension == 2 && axes.fits(self.visible_dimension()))
+    }
+
+    /// Turns the view to `rotation` (`None` for the usual one), if the diagram has the
+    /// coordinates. It is only shown, not a change of the project.
+    pub fn set_rotation(&mut self, rotation: Option<Rotation>) {
+        self.view.rotation = rotation
+            .filter(|rotation| rotation.fits(self.visible_dimension()))
+            .and_then(Rotation::kept);
+    }
+
+    /// Puts the view back to the outermost two coordinates if the ones shown are not there any
+    /// more (the diagram has fewer dimensions) or if it is not a 2D view or a slice was taken.
+    pub fn normalise_rotation(&mut self) {
+        let dimension = self.visible_dimension();
+        if self
+            .view
+            .rotation
+            .is_some_and(|rotation| self.view.dimension != 2 || !rotation.fits(dimension))
+        {
+            self.view.rotation = None;
+        }
     }
 }
 
@@ -410,6 +461,15 @@ impl ProofState {
     ///
     /// Returns a boolean indicating if the state was updated.
     pub fn update(&mut self, action: &Action) -> Result<bool, ProofError> {
+        let result = self.update_unchecked(action);
+        // A view that was turned to coordinates that are not there any more is not turned.
+        if let Some(ws) = &mut self.workspace {
+            ws.normalise_rotation();
+        }
+        result
+    }
+
+    fn update_unchecked(&mut self, action: &Action) -> Result<bool, ProofError> {
         let result = match action {
             Action::CreateGeneratorZero => self.create_generator_zero(),
             Action::SetBoundary(boundary) => self.set_boundary(*boundary)?,
@@ -567,6 +627,7 @@ impl ProofState {
             return false;
         }
 
+        ws.view.rotation = None;
         for _ in 0..count {
             if ws.path.pop_back().is_none() {
                 break;
@@ -602,6 +663,8 @@ impl ProofState {
 
         ws.path.push_back(slice);
         ws.view.dimension = ws.view.dimension.min(ws.visible_dimension() as u8);
+        // The coordinates are those of the diagram that is shown: a slice has others.
+        ws.view.rotation = None;
 
         Ok(true)
     }
@@ -672,6 +735,7 @@ impl ProofState {
             Some(substitution) => {
                 let instance = self.signature.instantiate(option.generator, substitution)?;
                 match &self.signature.generator_info(instance).unwrap().diagram {
+                    Diagram::DiagramN(diagram) if option.inverse => diagram.inverse(),
                     Diagram::DiagramN(diagram) => diagram.clone(),
                     Diagram::Diagram0(_) => return Ok(false),
                 }
@@ -1307,6 +1371,11 @@ pub struct AttachOption {
     /// options puts those of one generator in a group of their own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reflection: bool,
+    /// For an instance of a schema (`substitution` is set): whether what is attached is the
+    /// inverse of the instance, which is so when the schema is invertible and it is its target
+    /// that the diagram has (the instance's source being what is made).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inverse: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]

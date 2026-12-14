@@ -33,9 +33,12 @@ use std::{any::Any, cell::RefCell, collections::VecDeque, rc::Rc};
 use gloo_timers::future::TimeoutFuture;
 use homotopy_core::{
     layout::{self, Layout},
-    Diagram,
+    Axes, Diagram,
 };
-use homotopy_graphics::geom::CubicalGeometry;
+use homotopy_graphics::{
+    geom::CubicalGeometry,
+    svg::pair::{pair_picture, PairPicture},
+};
 use homotopy_model::remote::layout as wire;
 use instant::Instant;
 use wasm_bindgen_futures::spawn_local;
@@ -62,6 +65,11 @@ pub const IN_PAGE_WEIGHT: usize = 300;
 /// The same for geometry (see [`ask_geometry`]), which takes much longer to make, whatever the
 /// weight: 10 to 50ms in the debug build for diagrams that weigh up to 300.
 pub const IN_PAGE_GEOMETRY_WEIGHT: usize = 100;
+
+/// The same for the picture along two coordinates (see [`ask_picture`]): its mesh has a cube for
+/// every combination of the coordinates up to the horizontal one, and it was 25 to 200ms in the
+/// debug build for diagrams of the examples that weigh less than the geometry's limit.
+pub const IN_PAGE_PICTURE_WEIGHT: usize = 30;
 
 /// How many layouts of large diagrams are remembered, so that going back to a diagram does not
 /// take as long again.
@@ -218,6 +226,38 @@ pub fn ask_geometry<const N: usize>(
         move |diagram, delay| wire::request_geometry::<N>(diagram, animated, delay),
         |bytes| wire::response_geometry(bytes).map(|(geometry, _)| geometry),
         on_geometry,
+    )
+}
+
+/// Asks for the whole 2D picture of the diagram along two of its coordinates (see
+/// [`homotopy_graphics::svg::pair`]), which is made, layout included, where the layout is: it
+/// takes as long as the geometry does (a mesh of every coordinate up to the horizontal one).
+pub fn ask_picture(
+    diagram: &Diagram,
+    axes: Axes,
+    on_picture: Callback<(Ticket, Rc<PairPicture>)>,
+) -> Asked<PairPicture> {
+    ask_with(
+        diagram,
+        &Making {
+            what: "picture",
+            key: 100 + 10 * axes.vertical + axes.horizontal,
+            dimension: axes.explicit(),
+            in_page_weight: IN_PAGE_PICTURE_WEIGHT,
+        },
+        move |diagram| {
+            let started = Instant::now();
+            let picture = pair_picture(diagram, axes)
+                .expect("the diagram has the dimensions it is viewed in");
+            tracing::debug!(
+                "Made the picture on the page in {:.1}ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            );
+            picture
+        },
+        move |diagram, delay| wire::request_picture(diagram, axes, delay),
+        |bytes| wire::response_picture(bytes).map(|(picture, _)| picture),
+        on_picture,
     )
 }
 

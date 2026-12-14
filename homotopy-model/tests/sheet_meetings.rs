@@ -33,7 +33,7 @@ fn meetings(diagram: &Diagram) -> (Vec<[SliceIndex; 2]>, usize) {
     let echoes = make_complex::<2>(diagram)
         .into_iter()
         .filter(|(simplex, _)| match simplex {
-            Simplex::Wire(wire) => depths.echoes(*wire) > 0,
+            Simplex::Wire(wire) => depths.echo_sheet(*wire).is_some(),
             _ => false,
         })
         .count();
@@ -141,4 +141,160 @@ fn a_generator_has_meetings_at_its_vertex_at_most() {
         with += usize::from(!places.is_empty());
     }
     assert!(with > 10, "{with} generators have a meeting");
+}
+
+/// A project with two surfaces in the 3D picture: `𝒟`, with the line `X` lying on it, and `𝒞`,
+/// which begins at the line `U` and ends at `U⁻¹`; the 3-cell is the one vertex of the picture.
+/// A surface, the lines on it and the lines it begins and ends at are one sheet, so two sheets
+/// meet at the vertex and the stack there has two pages, not one for each line.
+#[test]
+fn a_surface_with_lines_on_and_along_it_is_one_sheet() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/branch_point.hom"
+    ))
+    .unwrap();
+    let mut state = Proof::default();
+    state.update(&Action::ImportProof(bytes.into())).unwrap();
+    let named = |name: &str| {
+        state
+            .signature
+            .iter()
+            .find(|info| info.name == name)
+            .unwrap()
+            .generator
+    };
+    let (d, c) = (named(r"$\mathcal{D}$"), named(r"$\mathcal{C}$"));
+    let (x, u) = (
+        named(r"$X : \mathcal{D}$"),
+        named(r"$U : \star \Rightarrow\mathcal{C}$"),
+    );
+    let diagram = &state.workspace.as_ref().unwrap().diagram;
+    assert_eq!(diagram.dimension(), 3);
+    let depths = Depths::<2>::new(diagram).unwrap();
+
+    // The sheets that each cell is in, over the whole picture.
+    let mut of_cell: homotopy_common::hash::FastHashMap<_, std::collections::BTreeSet<_>> =
+        Default::default();
+    for (simplex, _) in make_complex::<2>(diagram) {
+        let Simplex::Point([position]) = simplex else {
+            continue;
+        };
+        for sheet in depths.sheets(position, &[]) {
+            of_cell
+                .entry(sheet.generator.generator)
+                .or_default()
+                .insert(sheet.id.unwrap());
+        }
+    }
+    let one = |cell| {
+        let ids = &of_cell[&cell];
+        assert_eq!(ids.len(), 1, "{cell:?}: {ids:?}");
+        *ids.iter().next().unwrap()
+    };
+    let surface_d = one(d);
+    assert_eq!(one(x), surface_d, "X lies on D");
+    let surface_c = one(c);
+    assert_eq!(one(u), surface_c, "U and its inverse bound C");
+    assert_ne!(surface_c, surface_d);
+    assert_eq!(depths.sheet_count(), 2);
+
+    // One meeting, at the vertex, of the two surfaces: C behind, D in front.
+    let boundaries = depths.sheet_boundaries();
+    assert_eq!(boundaries.len(), 1);
+    assert_eq!(boundaries[0].to, vertex(0, 0));
+    let pages: Vec<_> = boundaries[0]
+        .pages
+        .iter()
+        .map(|page| (page.sheet, page.depth))
+        .collect();
+    assert_eq!(pages, vec![(surface_c, 1), (surface_d, 0)]);
+}
+
+/// The veil on the user's `branch_point.hom`: the region of the surface `C` behind `D` (two
+/// heights, `D` at 0 and `C` at 1, bordered by the wires of `U` and its inverse, which are drawn on
+/// `C`) is rear, and the regions where there is only `D` are not.
+#[test]
+fn the_region_of_the_surface_behind_is_veiled_and_the_regions_of_one_sheet_are_not() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/branch_point.hom"
+    ))
+    .unwrap();
+    let mut state = Proof::default();
+    state.update(&Action::ImportProof(bytes.into())).unwrap();
+    let diagram = &state.workspace.as_ref().unwrap().diagram;
+    let depths = Depths::<2>::new(diagram).unwrap();
+    let (mut rear, mut one_sheet, mut others) = (0, 0, 0);
+    for (simplex, _) in make_complex::<2>(diagram) {
+        let position = simplex[0];
+        let n = depths.sheet_ids_at(position).len();
+        if depths.node_depth(position).is_some() {
+            assert!(!depths.rear_region(position), "{position:?}");
+        } else if n >= 2 {
+            // The region with two heights: C behind D.
+            assert!(depths.rear_region(position), "{position:?}");
+            rear += 1;
+        } else {
+            assert!(!depths.rear_region(position), "{position:?}");
+            one_sheet += 1;
+        }
+        others += 1;
+    }
+    assert!(rear > 0, "{rear} rear regions");
+    assert!(one_sheet > 0 && others > rear);
+}
+
+/// The user's `behind.hom`: in `Cell 8` the surface `𝒟` is nearest and the lines `U̇`, `U̇⁻¹` of `𝒞`
+/// are drawn behind it, so they are faded and the line `Ẋ` on `𝒟` is not; in `γ` it is the other
+/// way round (`𝒞` nearest, `Ẋ` behind it). The regions of two sheets between the `U̇` lines are
+/// veiled in both.
+#[test]
+fn what_is_drawn_behind_a_nearer_sheet_is_faded() {
+    let bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/behind.hom"
+    ))
+    .unwrap();
+    let mut state = Proof::default();
+    state.update(&Action::ImportProof(bytes.into())).unwrap();
+    let diagram = |name: &str| {
+        state
+            .signature
+            .iter()
+            .find(|info| info.name == name)
+            .unwrap()
+            .diagram
+            .clone()
+    };
+    let at = |row, column| {
+        [
+            SliceIndex::Interior(Height::Regular(row)),
+            SliceIndex::Interior(column),
+        ]
+    };
+    let (u, x, u_inverse) = (
+        Height::Singular(0),
+        Height::Singular(1),
+        Height::Singular(2),
+    );
+    let between = [Height::Regular(1), Height::Regular(2)];
+
+    let cell = diagram("Cell 8");
+    let depths = Depths::<2>::new(&cell).unwrap();
+    assert!(depths.faded(at(0, u)));
+    assert!(depths.faded(at(0, u_inverse)));
+    assert!(!depths.faded(at(0, x)));
+    for region in between {
+        assert!(depths.rear_region(at(0, region)));
+    }
+
+    let gamma = diagram("$\\gamma^{\\dot{U}}_{\\dot{X}}$");
+    let depths = Depths::<2>::new(&gamma).unwrap();
+    assert!(depths.faded(at(0, x)));
+    assert!(!depths.faded(at(0, u)));
+    assert!(!depths.faded(at(0, u_inverse)));
+    for region in between {
+        assert!(depths.rear_region(at(0, region)));
+    }
 }

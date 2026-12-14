@@ -30,12 +30,9 @@ use crate::{
 mod sheets;
 
 use self::sheets::SheetData;
-pub use self::sheets::{thickness_step, thickness_steps, Shading, SheetBoundary, SheetId};
+pub use self::sheets::{thickness_step, thickness_steps, Page, Shading, SheetBoundary, SheetId};
 
 type Coordinate<const N: usize> = [SliceIndex; N];
-
-/// The most echoes that a wire has (see [`Depths::echoes`]).
-pub const MAX_ECHOES: usize = 3;
 
 #[derive(Copy, Clone, Debug)]
 pub enum Homotopy {
@@ -62,8 +59,26 @@ impl<const N: usize> Projection<N> {
         layout: &Layout<N>,
         depths: &Depths<N>,
     ) -> Result<Self, DimensionError> {
+        Self::new_with(diagram, layout, depths, &crate::axes::identity())
+    }
+
+    /// Like [`new`](Self::new), for points whose coordinates are in the order of `permutation`
+    /// (see [`crate::axes::Axes::permutation`]), with the layout and depths in the same order.
+    /// The vertical axis of the view is the coordinate at the first position of the keys.
+    pub fn new_with(
+        diagram: &Diagram,
+        layout: &Layout<N>,
+        depths: &Depths<N>,
+        permutation: &[usize; N],
+    ) -> Result<Self, DimensionError> {
         use Height::Singular;
         use SliceIndex::Interior;
+
+        // The level of explosion of the vertical coordinate: the one whose edges give the
+        // inputs and outputs of a point.
+        let vertical = permutation.iter().position(|&p| p == 0).unwrap_or(0);
+        // Where the horizontal position is in the layout (the coordinate at the key position 1).
+        let horizontal_position = N.saturating_sub(2);
 
         if diagram.dimension() < N {
             return Err(DimensionError);
@@ -75,15 +90,15 @@ impl<const N: usize> Projection<N> {
             [Boundary::Source.into(); N],
             diagram.clone(),
         ));
-        for i in 0..N {
+        for (i, &position) in permutation.iter().enumerate() {
             graph = graph.explode_graph(
                 |_, key, si| {
                     let mut key = *key;
-                    key[i] = si;
+                    key[position] = si;
                     Some(key)
                 },
-                |_, _, r| (i == 0).then(|| r.direction()),
-                |_, key, r| (i > 0 && r.is_atomic()).then_some(*key),
+                |_, _, r| (i == vertical).then(|| r.direction()),
+                |_, key, r| (i > vertical && r.is_atomic()).then_some(*key),
             )?;
         }
 
@@ -210,9 +225,9 @@ impl<const N: usize> Projection<N> {
                     // To determine which, we check if the incoming strand crosses over the outgoing strand using the layout.
                     let &i = front_inputs.first().unwrap();
                     let &j = front_outputs.first().unwrap();
-                    let position_node = layout[&coord][0];
-                    let position_input_wire = layout[&input_coords[i]][0];
-                    let position_output_wire = layout[&output_coords[j]][0];
+                    let position_node = layout[&coord][horizontal_position];
+                    let position_input_wire = layout[&input_coords[i]][horizontal_position];
+                    let position_output_wire = layout[&output_coords[j]][horizontal_position];
 
                     if matches!(
                         (
@@ -272,16 +287,22 @@ pub struct Depths<const N: usize> {
 
 impl<const N: usize> Depths<N> {
     pub fn new(diagram: &Diagram) -> Result<Self, DimensionError> {
+        Self::new_with(diagram, &crate::axes::identity())
+    }
+
+    /// Like [`new`](Self::new), for points whose coordinates are in the order of `permutation`
+    /// (see [`crate::axes::Axes::permutation`]).
+    pub fn new_with(diagram: &Diagram, permutation: &[usize; N]) -> Result<Self, DimensionError> {
         let mut graph = Scaffold::default();
         graph.add_node(ScaffoldNode::new(
             [Boundary::Source.into(); N],
             diagram.clone(),
         ));
-        for i in 0..N {
+        for &position in permutation {
             graph = graph.explode_graph(
                 |_, key, si| {
                     let mut key = *key;
-                    key[i] = si;
+                    key[position] = si;
                     Some(key)
                 },
                 |_, _, _| Some(()),
@@ -460,47 +481,147 @@ impl<const N: usize> Depths<N> {
             .unwrap_or(0)
     }
 
-    /// How many echoes to draw along a wire, which is a segment of the picture between a point
-    /// where sheets meet (see [`sheets_meeting_at`](Self::sheets_meeting_at)) and the position
-    /// beside it: 0 for a wire that is not at such a point, or that is on no sheet, or on the
-    /// front-most of the sheets that the wires at the point are on, and else one for each step
-    /// that it is behind, at most [`MAX_ECHOES`].
+    /// The pages of the stack drawn at the position `coord`, if sheets meet there: the distinct
+    /// sheets merged into any of its heights (see [`SheetBoundary::pages`]), once each, from the
+    /// farthest back to the nearest. Empty if no sheets meet there.
+    #[must_use]
+    pub fn meeting_pages(&self, coord: Coordinate<N>) -> Vec<Page> {
+        let mut pages: Vec<Page> = vec![];
+        for boundary in self.sheet_boundaries_at(coord) {
+            for &page in &boundary.pages {
+                match pages.iter_mut().find(|p| p.sheet == page.sheet) {
+                    Some(seen) => seen.depth = seen.depth.min(page.depth),
+                    None => pages.push(page),
+                }
+            }
+        }
+        pages.sort_unstable_by_key(|page| (std::cmp::Reverse(page.depth), page.sheet));
+        pages
+    }
+
+    /// The sheet that an echo along a wire is of, which is a segment of the picture between a
+    /// point where sheets meet (see [`sheets_meeting_at`](Self::sheets_meeting_at)) and the
+    /// position beside it. `None` for a wire that is not at such a point, or that is on no sheet,
+    /// or on one of the sheets that are not among the pages there, or on the nearest of the
+    /// pages (nothing is in front of it, so there is nothing to show about where it goes).
     ///
     /// The sheet that a wire is on is the one that is drawn at the position beside the point
     /// ([`node_depth`](Self::node_depth): the height `z` that hovering over the wire marks as
-    /// drawn). A step is a different `z` among the wires at the point: the wires of the first
-    /// have none, those of the next have one, and so on, so that the echoes say which wires go
-    /// into which layer.
+    /// drawn). The echo is *at* that sheet: it begins at the page of the stack that is the
+    /// sheet's, and runs under the pages of the sheets in front of it.
     #[must_use]
-    pub fn echoes(&self, wire: [Coordinate<N>; 2]) -> usize {
-        let [first, second] = wire;
-        let (Some(&first), Some(&second)) = (
-            self.coord_to_node.get(&first),
-            self.coord_to_node.get(&second),
-        ) else {
-            return 0;
-        };
+    pub fn echo_sheet(&self, wire: [Coordinate<N>; 2]) -> Option<SheetId> {
+        let first_node = *self.coord_to_node.get(&wire[0])?;
+        let second_node = *self.coord_to_node.get(&wire[1])?;
         let meets = |n: NodeIndex| self.sheet_data().boundaries_to(n).next().is_some();
-        let vertex = if meets(second) {
-            second
-        } else if meets(first) {
-            first
+        let at_second = if meets(second_node) {
+            true
+        } else if meets(first_node) {
+            false
         } else {
-            return 0;
+            return None;
         };
-        let beside = if vertex == second { first } else { second };
-        let Some(layer) = self.node_depths[beside] else {
-            return 0;
+        let vertex = wire[usize::from(at_second)];
+        let beside = wire[usize::from(!at_second)];
+        // (Only a depth that is drawn, not the nearest sheet of a region.)
+        let beside_node = *self.coord_to_node.get(&beside)?;
+        let z = self.node_depths[beside_node]?;
+        let sheet = self.sheet_data().ids_at(beside_node).get(z).copied()?;
+        let pages = self.meeting_pages(vertex);
+        let (last, _) = pages.split_last()?;
+        (pages.iter().any(|p| p.sheet == sheet) && last.sheet != sheet).then_some(sheet)
+    }
+
+    /// The sheet that is drawn at the position `coord` ([`node_depth`](Self::node_depth)), or, at a
+    /// position where nothing is drawn at a depth (the regions: their surface is one colour for
+    /// the whole fibre), the nearest of its sheets, the first. `None` if it has no sheets.
+    ///
+    /// This is the sheet that the position is *on*, as far as the picture says: it is the one that
+    /// hovering lists first, and the one that the veil's rule is made of (see
+    /// [`rear_region`](Self::rear_region)).
+    #[must_use]
+    pub fn drawn_sheet(&self, coord: Coordinate<N>) -> Option<SheetId> {
+        self.drawn_sheet_at(coord)
+    }
+
+    fn drawn_sheet_at(&self, coord: Coordinate<N>) -> Option<SheetId> {
+        let &n = self.coord_to_node.get(&coord)?;
+        let ids = self.sheet_data().ids_at(n);
+        let z = self.node_depths[n].unwrap_or(0);
+        ids.get(z).copied()
+    }
+
+    /// Whether the position `coord` is a *rear region*: a region (nothing is drawn at a depth
+    /// there, see [`node_depth`](Self::node_depth)) that is shown as behind, which the veil is for.
+    ///
+    /// 1. Its fibre has at least two heights: a region with one sheet is never rear, so nothing
+    ///    is rear in a diagram with one sheet everywhere.
+    /// 2. It is not the case that what is drawn around it says it is in front. The *bordering
+    ///    drawn positions* are the positions that the edges out of the region go to (region to
+    ///    wire to point) that have a depth. One is *informative* if the sheet it draws
+    ///    ([`drawn_sheet`](Self::drawn_sheet)) is one of the region's own sheets. The region is
+    ///    in front iff there is an informative neighbour and every informative neighbour draws the
+    ///    region's nearest sheet (its first).
+    ///
+    /// In words: a region is shown as behind when the wires and vertices around it that are on its
+    /// own sheets are not all drawn on its nearest sheet: what is drawn around it is on a sheet
+    /// that is behind another there, or nothing around it says it is in front.
+    #[must_use]
+    pub fn rear_region(&self, coord: Coordinate<N>) -> bool {
+        let Some(&n) = self.coord_to_node.get(&coord) else {
+            return false;
         };
-        let mut layers: Vec<usize> = self
-            .graph
-            .edges_directed(vertex, EdgeDirection::Incoming)
-            .filter_map(|e| self.node_depths[e.source()])
-            .collect();
-        layers.sort_unstable();
-        layers.dedup();
-        let behind = layers.iter().take_while(|&&other| other < layer).count();
-        behind.min(MAX_ECHOES)
+        if self.node_depths[n].is_some() {
+            return false;
+        }
+        let data = self.sheet_data();
+        let own = data.ids_at(n);
+        let Some(&nearest) = own.first() else {
+            return false;
+        };
+        if own.len() < 2 {
+            return false;
+        }
+        let mut informative = false;
+        for edge in self.graph.edges_directed(n, EdgeDirection::Outgoing) {
+            let m = edge.target();
+            let Some(z) = self.node_depths[m] else {
+                continue;
+            };
+            let Some(&drawn) = data.ids_at(m).get(z) else {
+                continue;
+            };
+            if own.contains(&drawn) {
+                if drawn != nearest {
+                    return true;
+                }
+                informative = true;
+            }
+        }
+        !informative
+    }
+
+    /// Whether what is drawn at the position `coord` (a wire or a vertex: a position with a
+    /// [`node_depth`](Self::node_depth)) is on a piece that is not foremost, so that it is faded.
+    /// Pieces are the older notion of identity of sheets, which joins a height along an edge
+    /// only where the cell is the same at both ends (a surface is cut at every line on or bounding
+    /// it); a piece is foremost by the same rule as a sheet ([`Sheet::foremost`]). `false` for a
+    /// region (nothing is drawn at a depth: see [`rear_region`](Self::rear_region)).
+    #[must_use]
+    pub fn on_back_piece(&self, coord: Coordinate<N>) -> bool {
+        let Some(&n) = self.coord_to_node.get(&coord) else {
+            return false;
+        };
+        self.node_depths[n].is_some_and(|z| !self.sheet_data().piece_foremost(n, z))
+    }
+
+    /// Whether what is drawn at the position `coord` (a wire or a vertex) is faded: it is behind
+    /// a nearer sheet here (the height drawn is not the nearest: [`node_depth`](Self::node_depth)
+    /// is more than 0), or it is on a piece that is not foremost
+    /// ([`on_back_piece`](Self::on_back_piece): the strand behind in a braid). `false` for a region.
+    #[must_use]
+    pub fn faded(&self, coord: Coordinate<N>) -> bool {
+        self.node_depth(coord).is_some_and(|z| z > 0) || self.on_back_piece(coord)
     }
 
     /// How many sheets pass through the position `coord`, counted by their heights (a sheet

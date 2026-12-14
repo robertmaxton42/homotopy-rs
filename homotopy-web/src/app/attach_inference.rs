@@ -54,6 +54,8 @@ const PER_GENERATOR: u32 = 2;
 /// Before the time limit was for one generator there were two limits, on the whole inference
 /// (`budget_seconds`, 20 by default) and on all the plain passes (`plain_budget_seconds`, 10),
 /// which are read but no longer written; see [`Kept::generator_seconds`].
+// One switch each.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Serialize, Deserialize)]
 struct Kept {
     enabled: bool,
@@ -62,6 +64,8 @@ struct Kept {
     narrow_to_sheet: bool,
     #[serde(default = "yes")]
     offer_definitions: bool,
+    #[serde(default = "yes")]
+    reuse_replacements: bool,
     #[serde(default)]
     version: u32,
     #[serde(default)]
@@ -117,6 +121,8 @@ pub fn limits() -> InferenceLimits {
             max_dimension
         },
         narrow_to_sheet: AppSettings::get_infer_narrow_to_sheet(),
+        seeding: true,
+        reuse: AppSettings::get_infer_reuse(),
     }
 }
 
@@ -149,6 +155,7 @@ pub fn load() {
     AppSettings::set_infer_max_dimension(kept.max_dimension.clamp(1, NO_DIMENSION_LIMIT));
     AppSettings::set_infer_narrow_to_sheet(kept.narrow_to_sheet);
     AppSettings::set_offer_definitions(kept.offer_definitions);
+    AppSettings::set_infer_reuse(kept.reuse_replacements);
 }
 
 /// Keeps the settings.
@@ -158,6 +165,7 @@ pub fn store() {
         max_dimension: AppSettings::get_infer_max_dimension(),
         narrow_to_sheet: AppSettings::get_infer_narrow_to_sheet(),
         offer_definitions: AppSettings::get_offer_definitions(),
+        reuse_replacements: AppSettings::get_infer_reuse(),
         version: PER_GENERATOR,
         generator_seconds: Some(AppSettings::get_generator_budget()),
         budget_seconds: None,
@@ -344,6 +352,7 @@ mod tests {
             max_dimension: 7,
             narrow_to_sheet: true,
             offer_definitions: false,
+            reuse_replacements: false,
             version: PER_GENERATOR,
             generator_seconds: Some(0),
             budget_seconds: Some(20),
@@ -356,6 +365,9 @@ mod tests {
         assert!(read.narrow_to_sheet);
         // Definitions first is on unless it was turned off.
         assert!(!read.offer_definitions);
+        // Reusing replacements is on unless it was turned off.
+        assert!(!read.reuse_replacements);
+        assert!(kept(r#"{"enabled":true,"max_dimension":7}"#).reuse_replacements);
         assert!(kept(r#"{"enabled":true,"max_dimension":7}"#).offer_definitions);
         let seven = kept(r#"{"enabled":true,"max_dimension":7,"version":2,"generator_seconds":7}"#);
         assert_eq!(seven.generator_seconds(), 7);

@@ -68,6 +68,8 @@ enum Command {
     ),
     /// Picks a generator for the next click on the diagram to attach (`null` puts it down).
     Arm(Option<homotopy_core::Generator>),
+    /// Turns the 2D view to the coordinates `[pinned, scrolled]` (`null`: the usual view).
+    Rotate(Option<(usize, usize)>),
     Select(usize),
     /// Picks the option at this place in the list as it is now, while the search is still going
     /// on (see `Action::PickStreamed`).
@@ -111,6 +113,9 @@ impl From<Command> for model::Action {
                 Self::AttachGenerator(generator, point, weak_units, limits)
             }
             Command::Arm(generator) => Self::Arm(generator),
+            Command::Rotate(pair) => Self::SetRotation(pair.and_then(|(pinned, scrolled)| {
+                crate::model::rotation::Rotation::new(pinned, scrolled)
+            })),
             Command::Select(index) => Self::Select(index),
             // (The place in the list is looked up where the state is: see `install`.)
             Command::PickStreamed(_) => unreachable!("looked up where the state is"),
@@ -153,6 +158,9 @@ struct Summary {
     definitions: Option<(usize, bool)>,
     /// The generator picked to be attached by the next click, as `[id, dimension]`.
     armed: Option<(usize, usize)>,
+    /// The coordinates of the visible diagram that the view shows as `[vertical, horizontal]`, and
+    /// the pinned one, if the view was turned.
+    rotation: Option<(usize, usize, usize)>,
     /// The crash dump's action log: its number of actions, and the size of the import it starts
     /// from.
     log: (usize, usize),
@@ -199,6 +207,14 @@ fn summary() -> String {
         armed: state
             .armed
             .map(|generator| (generator.id, generator.dimension)),
+        rotation: proof.workspace.as_ref().and_then(|ws| {
+            let rotation = ws.view.rotation();
+            (rotation != crate::model::rotation::Rotation::HOME).then_some((
+                rotation.axes.vertical,
+                rotation.axes.horizontal,
+                rotation.pinned,
+            ))
+        }),
         log: crate::panic::debug_summary(),
     };
     serde_json::to_string(&summary).unwrap()

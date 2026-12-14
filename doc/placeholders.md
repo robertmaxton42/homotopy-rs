@@ -120,11 +120,41 @@ attach menu also offers instances of schemas whose placeholders can be filled in
 fit there. These are tagged with the substitution, e.g. `A [Q ; R/P]`. Choosing one creates the
 instance and attaches it in one step, which is undone in one step too.
 
-The search tries replacements made from the cells of the diagram you click on:
+An invertible schema is offered in both directions: as itself where the diagram has what it
+starts from, and as its inverse (tagged `A [σ]⁻¹`) where the diagram has what it ends at.
+(Instances you made by hand attach in both ways too: the inverse of `A[T/Ẋ]` attaches wherever
+`A[T/Ẋ]` ends.)
 
+The search tries replacements made from the cells of the diagram you click on, after reading
+what it can off the diagram itself:
+
+- **Instances in the diagram say what they were made with.** If the cells a schema attaches
+  along include one that depends on placeholders (`η̇₍₂₎`, `ζ[η̇]`), the diagram has to have an
+  instance of it, and the instance records its replacements (`(Tp)₍₂₎` is
+  `η̇₍₂₎[T;T/Ḟ, T/Ġ, T◁p/η̇]`). These replacements are read off it, matched like the types of
+  replacements in the Instantiate panel, and are not searched for: they need not be made of
+  cells of the diagram, or of three cells (`p` is a 5-cell, the diagram may be a 4-diagram).
+  A schema whose cell has no instance in the diagram is done at once: there is nothing to find.
+  The placeholders that are left are searched for as below, with their types known.
 - for a 0-cell placeholder, its 0-cells;
 - for a placeholder of dimension `k`, composites of up to three of its `k`-cells (and the
-  inverses of invertible ones), including identities, with the right source and target.
+  inverses of invertible ones), including identities, with the right source and target; for
+  one of a higher dimension than the diagram, the cells that instances in the diagram were made with.
+
+- **Replacements used before** (a heuristic, on by default; *Heuristic: try replacements used in
+  existing instances first* in the settings). Some placeholders are mentioned by nothing a schema
+  attaches along: `σ[η̇]` is about the functors `Ḟ` and `Ġ`, and depends on the transformation `η̇`
+  only because it is listed as a dependency, so nothing in the diagram says which `η̇` is meant. For
+  such a placeholder the search tries first the replacements it has in the instances that already
+  exist in the signature: those of the schema itself (`σ[T/Ḟ, 1/Ġ, p/η̇]` gives `p`), then those
+  of other schemas that have the placeholder, in the order of the signature, without repeats and
+  at most 8. They are only candidates: each is checked to fit the placeholder's type, and every
+  instance made with them is checked and attached like any other, so no invalid instance is
+  offered. It can miss (a replacement nobody used before is not tried) and it can find what the
+  search of the diagram's cells does not reach. An option that has a replacement found this way and
+  not by the search of the cells says *(replacement used before)* in its label, and is listed after
+  the instances found by searching and before those found by reading the diagram. With the setting
+  off the search is as it was.
 
 Placeholders are solved from the lowest dimension up, so a placeholder's type is known when it
 is solved. If a schema depends on another generator that mentions a placeholder, the instance
@@ -281,7 +311,13 @@ what mentions anything that goes. Undoing brings everything back.
 To see what a deletion would delete before doing it, open the settings of a generator or folder
 and hover over (or focus) its delete button: the rows that would go are tinted and struck out,
 a closed folder, or a schema whose instances are closed, that holds some says how many
-("−2 inside"), and a line under the row says "Deletes 4 more".
+("−2 inside"), and a box under the row says "Deletes 4 more". Click the box (or press Tab from
+the button, then Enter) to see *which* generators: they are listed in groups (in the folder,
+mentioning or depending on it, instances), each with the reason ("mentions X", "depends on
+placeholder X", "instance of X"), up to 50. Click a name to go to its row in the signature (closed
+folders are opened). The box stays while the pointer is near the button or the box (within about
+40 pixels, for a third of a second after it has left) or the focus is in it; `Esc`, or a click
+elsewhere, closes it.
 
 ## Not yet
 

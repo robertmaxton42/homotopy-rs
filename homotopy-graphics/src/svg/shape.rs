@@ -209,7 +209,8 @@ pub fn project_2d<const N: usize>(point: [f32; N]) -> [f32; 2] {
     match N {
         0 => [0.5, 0.5],
         1 => [0.5, point[0]],
-        2 => [point[0], point[1]],
-        _ => unreachable!(),
+        // The last two positions are those of the first two coordinates (see `Layout`): the
+        // horizontal one, then the vertical. Projected coordinates come before them.
+        _ => [point[N - 2], point[N - 1]],
     }
 }
